@@ -257,6 +257,26 @@ Rebuild + activate: any change above (notably `contextSize`) requires a
 `systemctl restart llama-server` because llama-server allocates the KV
 cache at model load and can't resize it on the fly.
 
+### QAIRT ONNX conversion on x86_64
+
+QAIRT 2.45's host converter requires Python 3.10. The experimental
+`qnn-onnx-converter` flake package uses a pinned older nixpkgs for that ABI;
+it does not change the board runtime. From this checkout on x86_64:
+
+```sh
+NIXPKGS_ALLOW_UNFREE=1 nix run --impure .#qnn-onnx-converter -- --help
+NIXPKGS_ALLOW_UNFREE=1 nix run --impure .#qnn-onnx-converter -- -i model.onnx -o model.cpp
+NIXPKGS_ALLOW_UNFREE=1 nix run --impure .#qnn-model-lib-generator -- \
+  -c model.cpp -b model.bin -t x86_64-linux-clang -o ./model-lib
+```
+
+A locally generated ONNX Add model was converted to C++/weights and compiled
+into an x86_64 library. This does **not** validate aarch64 cross-compilation,
+HTP execution, or Inkling conversion. The packaged ONNX and ONNX Runtime
+versions are older than Qualcomm's documented versions. `onnxsim` 0.4.36 is
+included and tested with a small model. QAIRT and its generated artifacts are subject
+to Qualcomm's license terms.
+
 ### Build architecture and copying outputs
 
 The Hexagon SDK requires an x86_64-linux builder even though the resulting

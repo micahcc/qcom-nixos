@@ -1,50 +1,53 @@
 # Ubuntu's linux-qcom kernel for Qualcomm QCS9100/IQ-9075 platforms
 # Source: https://ppa.launchpadcontent.net/ubuntu-qcom-iot/qcom-ppa/ubuntu
 #
-# Uses Ubuntu's annotations system to generate the exact .config they ship.
-# Must build with GCC 13 to match Ubuntu's toolchain.
-{ lib, fetchurl, buildLinux, runCommand, quilt, python3, gcc13Stdenv, ... }@args:
+# Uses Ubuntu's Qualcomm source-package patch series with a NixOS-generated config.
+# The 6.8 package uses GCC 13 to match its Ubuntu toolchain; newer variants may
+# select a newer compiler through kernelStdenv.
+{ lib
+, fetchurl
+, buildLinux
+, runCommand
+, quilt
+, python3
+, gcc13Stdenv
+, stdenv
+, ppaVersion ? "6.8.0"
+, kernelVersion ? "6.8.12"
+, debVersion ? "1090.95"
+, origHash ? "sha256-JlEhFZcr3wF6SsgmzH0+mwujl9T4XNMw5OT/VMeAYcg="
+, debianHash ? "sha256-YGjA5890BfiB5uDG5q7NWJbBjEcMieQ+iih6YMwRN/o="
+, sourceDirectory ? "linux-6.8"
+, kernelBranch ? "6.8"
+, applyLegacySourceFixes ? true
+, legacyDriverSource ? null
+, kernelStdenv ? gcc13Stdenv
+, kernelConfigOverrides ? { }
+, ignoreConfigErrors ? false
+, ...
+}@args:
 
 let
-  # Latest available 6.8.0 source package in Ubuntu's qcom PPA.
-  ppaVersion = "6.8.0";
-  version = "6.8.12";
-  debVersion = "1090.95";
+  version = kernelVersion;
   ppaBase = "https://ppa.launchpadcontent.net/ubuntu-qcom-iot/qcom-ppa/ubuntu/pool/main/l/linux-qcom";
 
   # Upstream kernel source
   origTarball = fetchurl {
     url = "${ppaBase}/linux-qcom_${ppaVersion}.orig.tar.gz";
-    hash = "sha256-JlEhFZcr3wF6SsgmzH0+mwujl9T4XNMw5OT/VMeAYcg=";
+    hash = origHash;
   };
 
-  # Debian source diff (contains debian/patches/ with quilt series)
+  # Debian source diff carries the Ubuntu/Qualcomm downstream source changes
+  # and packaging metadata; apply any quilt series it includes after that.
   debianDiff = fetchurl {
     url = "${ppaBase}/linux-qcom_${ppaVersion}-${debVersion}.diff.gz";
-    hash = "sha256-YGjA5890BfiB5uDG5q7NWJbBjEcMieQ+iih6YMwRN/o=";
+    hash = debianHash;
   };
 
-  # Patched kernel source: orig + debian patches applied via quilt
-  patchedSrc = runCommand "linux-qcom-${version}-patched" {
-    nativeBuildInputs = [ quilt ];
-  } ''
-    # Extract orig tarball
-    tar xzf ${origTarball}
-    cd linux-6.8
-
-    # Apply debian diff to get debian/ directory
-    gzip -dc ${debianDiff} | patch -p1
-
-    # Apply all kernel patches from debian/patches/ using quilt
-    export QUILT_PATCHES=debian/patches
-    if [ -f debian/patches/series ]; then
-      quilt push -a --fuzz=0
-    fi
-
-    # Clean up quilt state
-    rm -rf .pc
-
-    # Remove broken ubuntu/qcom subdirs (camera/graphics reference ION headers not in this tree)
+  # Source fixups needed by the original 6.8 Nix build. Keep these separate
+  # from Ubuntu's patch series so a newer source can be assessed independently.
+  legacySourceFixes = lib.optionalString applyLegacySourceFixes ''
+    # Remove broken Ubuntu/qcom subdirs (camera/graphics reference ION headers not in this tree)
     # Keep qps615 (tc956x PCIe Ethernet) which the EVK needs for wired networking
     rm -rf ubuntu/qcom/camera ubuntu/qcom/camera-qcm6490 ubuntu/qcom/camera-qcs8300 ubuntu/qcom/camera-qcs9100
     rm -rf ubuntu/qcom/graphics ubuntu/qcom/video
@@ -68,22 +71,85 @@ QCOM_MK
     # that Ubuntu's patched a6xx_catalog.c references. msm_default/ is Ubuntu's working version.
     sed -i '\|obj-\$(CONFIG_DRM_MSM).*+= msm/$|d' drivers/gpu/drm/Makefile
 
-    # Remove custom FORCE-based DTB rules that break dtbs_install (FORCE not available in install phase)
+    # Remove custom FORCE-based DTB rules that break dtbs_install.
     sed -i '/FORCE/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/if_changed,copy/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/if_changed,cat/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/quiet_cmd_cat\|cmd_cat = cat/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/rb3gen2-ia-mezz-ovl\.dtb/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/combined-dtb\.dtb/d' arch/arm64/boot/dts/qcom/Makefile
+  '';
+
+  # The 6.8 source carries two board-specific drivers missing from 7.0:
+  # QPS615 switch initialization and Toshiba's TC956x PCIe Ethernet driver.
+  # Keep these ports explicit so they can be reviewed and built independently.
+  legacyDriverIntegration = lib.optionalString (legacyDriverSource != null) ''
+    mkdir -p ubuntu/qcom drivers/pci/controller/misc
+    cp -a ${legacyDriverSource}/ubuntu/qcom/qps615 ubuntu/qcom/
+    cp -a ${legacyDriverSource}/drivers/pci/controller/misc/qps615.c drivers/pci/controller/misc/
+    chmod -R u+w ubuntu/qcom/qps615 drivers/pci/controller/misc/qps615.c
+
+    cat > ubuntu/qcom/Makefile << 'QCOM_MK'
+subdir-ccflags-y += -Wno-packed-bitfield-compat
+subdir-ccflags-y += -Wno-enum-int-mismatch
+obj-y += qps615/
+QCOM_MK
+    if ! grep -Fq 'obj-$(CONFIG_ARCH_QCOM) += qcom/' ubuntu/Makefile; then
+      printf '\nobj-$(CONFIG_ARCH_QCOM) += qcom/\n' >> ubuntu/Makefile
+    fi
+
+    cat > drivers/pci/controller/misc/Kconfig << 'QPS_KCONFIG'
+# SPDX-License-Identifier: GPL-2.0
+config QCOM_QPS615_PCIE_SWITCH
+  bool "QCOM QPS615 PCIe Switch Driver"
+  depends on PCI
+  help
+    Enable and initialize the QPS615 PCIe switch through I2C.
+QPS_KCONFIG
+    cat > drivers/pci/controller/misc/Makefile << 'QPS_MAKEFILE'
+# SPDX-License-Identifier: GPL-2.0
+obj-$(CONFIG_QCOM_QPS615_PCIE_SWITCH) += qps615.o
+QPS_MAKEFILE
+    if ! grep -Fq 'drivers/pci/controller/misc/Kconfig' drivers/pci/controller/Kconfig; then
+      sed -i '/^endmenu/i source "drivers/pci/controller/misc/Kconfig"' drivers/pci/controller/Kconfig
+    fi
+    if ! grep -Fq 'obj-y += misc/' drivers/pci/controller/Makefile; then
+      printf '\nobj-y += misc/\n' >> drivers/pci/controller/Makefile
+    fi
+  '';
+
+  # Patched kernel source: Ubuntu's source diff and quilt series, then explicit
+  # board-specific source ports and optional legacy Nix-only source fixes.
+  patchedSrc = runCommand "linux-qcom-${version}-patched" {
+    nativeBuildInputs = [ quilt ];
+  } ''
+    # Extract orig tarball
+    tar xzf ${origTarball}
+    cd ${sourceDirectory}
+
+    # Apply debian diff to get debian/ directory
+    gzip -dc ${debianDiff} | patch -p1
+
+    # Apply all kernel patches from debian/patches/ using quilt
+    export QUILT_PATCHES=debian/patches
+    if [ -f debian/patches/series ]; then
+      quilt push -a --fuzz=0
+    fi
+
+    # Clean up quilt state
+    rm -rf .pc
+
+    ${legacySourceFixes}
+    ${legacyDriverIntegration}
 
     cd ..
-    mv linux-6.8 $out
+    mv ${sourceDirectory} $out
   '';
 
   linuxArgs = {
     inherit version;
     modDirVersion = version;
-    extraMeta.branch = "6.8";
+    extraMeta.branch = kernelBranch;
     kernelPatches = [];
 
     src = patchedSrc;
@@ -91,9 +157,9 @@ QCOM_MK
     # Let NixOS handle config generation normally (autoModules = true by default).
     # We only need structuredExtraConfig for Qualcomm-specific options and to disable
     # modules that reference APIs removed by Ubuntu's patches.
-    ignoreConfigErrors = false;
+    ignoreConfigErrors = ignoreConfigErrors;
 
-    structuredExtraConfig = with lib.kernel; {
+    structuredExtraConfig = (with lib.kernel; {
       # Match Ubuntu's scheduler/preemption settings. Full preemption + HZ=1000
       # is critical for CDSP fastrpc: qcom_sysmon sends notifications to DSPs
       # with a 5s timeout, and the kernel thread processing DSP responses must
@@ -265,10 +331,10 @@ QCOM_MK
       # Match Ubuntu's CMA layout (7 areas of ~4.6MB instead of 19 of ~1.7MB)
       # so fastrpc's larger contiguous allocations don't fail with ENOMEM.
       CMA_AREAS = lib.mkForce (freeform "7");
-    };
+    }) // kernelConfigOverrides;
 
     # Use GCC 13 to match Ubuntu's build toolchain
-    stdenv = gcc13Stdenv;
+    stdenv = kernelStdenv;
 
     # GCC 13.4 (NixOS) is stricter than 13.3 (Ubuntu) - these were warnings in 13.3
     extraMakeFlags = [

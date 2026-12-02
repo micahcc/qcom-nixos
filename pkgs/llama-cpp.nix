@@ -32,7 +32,9 @@ stdenv.mkDerivation {
     hash = "sha256-yjPw44qv6RJztIAWU3qLk68KpccODWbvT+7/iRNP8Q0=";
   };
 
-  patches = [ ];
+  # Opt-in host IOVA working-set eviction for older FastRPC drivers.
+  # Enable with GGML_HEXAGON_HOST_STREAMING=1 after validation.
+  patches = [ ./patches/llama-hexagon-host-streaming.patch ];
 
   nativeBuildInputs = [ cmake python3 nodejs hexagon-sdk ];
   buildInputs = [ curl opencl-headers ocl-icd openssl ];
