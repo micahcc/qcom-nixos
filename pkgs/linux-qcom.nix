@@ -89,6 +89,109 @@ QCOM_MK
     cp -a ${legacyDriverSource}/drivers/pci/controller/misc/qps615.c drivers/pci/controller/misc/
     chmod -R u+w ubuntu/qcom/qps615 drivers/pci/controller/misc/qps615.c
 
+    # Linux 7.0 Kbuild no longer consumes EXTRA_CFLAGS. Preserve the
+    # vendor driver's compile-time defines (including TC956X and PF mode).
+    sed -i -e 's/^EXTRA_CFLAGS[[:space:]]*+=/ccflags-y +=/' \
+      -e 's/^ccflags-y := -Wmissing-prototypes$/ccflags-y += -Wmissing-prototypes/' \
+      ubuntu/qcom/qps615/Makefile
+
+    # Linux 7.0 phylink derives link modes from MAC capabilities and the
+    # selected interface rather than a driver-provided link-mode mask.
+    cat > tc956x-mac-caps.c << 'TC956X_MAC_CAPS'
+static unsigned long tc956xmac_mac_get_caps(struct phylink_config *config,
+                                          phy_interface_t interface)
+{
+	struct tc956xmac_priv *priv = netdev_priv(to_net_dev(config->dev));
+	int max_speed = priv->plat->max_speed;
+	unsigned long caps = MAC_SYM_PAUSE | MAC_ASYM_PAUSE;
+
+	if (priv->plat->port_interface != ENABLE_USXGMII_INTERFACE) {
+		caps |= MAC_10 | MAC_100;
+		if (max_speed <= 0 || max_speed >= SPEED_1000) {
+			caps |= MAC_1000FD;
+			if (priv->plat->tx_queues_to_use <= 1)
+				caps |= MAC_1000HD;
+		}
+	}
+
+	if (priv->plat->has_xgmac) {
+		if (!max_speed || max_speed >= SPEED_2500)
+			caps |= MAC_2500FD;
+		if ((!max_speed || max_speed >= SPEED_5000) &&
+		    priv->plat->port_interface != ENABLE_USXGMII_2_5G_INTERFACE)
+			caps |= MAC_5000FD;
+		if ((!max_speed || max_speed >= SPEED_10000) &&
+		    priv->plat->port_interface != ENABLE_USXGMII_5G_INTERFACE &&
+		    priv->plat->port_interface != ENABLE_USXGMII_2_5G_INTERFACE)
+			caps |= MAC_10000FD;
+	}
+
+	return caps;
+}
+TC956X_MAC_CAPS
+    sed -i -e '/^static void tc956xmac_validate(/r tc956x-mac-caps.c' \
+      -e '/^static void tc956xmac_validate(/,/^}/d' \
+      -e 's/\.validate = tc956xmac_validate,/.mac_get_caps = tc956xmac_mac_get_caps,/' \
+      ubuntu/qcom/qps615/tc956xmac_main.c
+    rm tc956x-mac-caps.c
+    # As in upstream stmmac, speed 0 means no speed override for loopback.
+    sed -i -E 's/phy_loopback\(([^,]+), (true|false)\)/phy_loopback(\1, \2, 0)/g' \
+      ubuntu/qcom/qps615/tc956xmac_{main,selftests}.c
+
+    # Use the kernel EEE API (including the 2.5/5G advertisement register)
+    # instead of passing legacy userspace structs or programming it twice.
+    sed -i \
+      -e 's/struct ethtool_eee edata;/struct ethtool_keee edata = {};/g' \
+      -e '/edata.advertised = 0;/d' \
+      -e '/netdev_info(priv->dev, "Ethtool EEE Setting\\n");/,+6{ /#ifdef TC956X_5_G_2_5_G_EEE_SUPPORT/,/#endif/d; }' \
+      -e '/ret_val |= phy_ethtool_set_eee_2p5/d' \
+      -e 's/!!phy_lookup_setting(speed, duplex, features, true)/phy_check_valid(speed, duplex, features)/' \
+      -e 's/hrtimer_init(\&tx_q->txtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);/hrtimer_setup(\&tx_q->txtimer, tc956xmac_tx_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);/' \
+      -e '/tx_q->txtimer.function = tc956xmac_tx_timer;/d' \
+      -e '/^#include <linux\/slab.h>/a #include <linux/vmalloc.h>' \
+      ubuntu/qcom/qps615/tc956xmac_main.c
+
+    # Keep the legacy get-EEE struct for the vendor PF/VF mailbox protocol.
+    # Only the ethtool callbacks exposed to the kernel use the new structs.
+    cat > tc956x-get-keee.c << 'TC956X_GET_KEEE'
+static int tc956xmac_get_keee(struct net_device *dev, struct ethtool_keee *edata)
+{
+#ifdef TC956X_SRIOV_VF
+	struct ethtool_eee legacy = {};
+	int ret = tc956xmac_ethtool_op_get_eee(dev, &legacy);
+
+	if (ret)
+		return ret;
+	ethtool_convert_legacy_u32_to_link_mode(edata->supported, legacy.supported);
+	ethtool_convert_legacy_u32_to_link_mode(edata->advertised, legacy.advertised);
+	ethtool_convert_legacy_u32_to_link_mode(edata->lp_advertised, legacy.lp_advertised);
+	edata->eee_active = legacy.eee_active;
+	edata->eee_enabled = legacy.eee_enabled;
+	edata->tx_lpi_enabled = legacy.tx_lpi_enabled;
+	edata->tx_lpi_timer = legacy.tx_lpi_timer;
+	return 0;
+#else
+	struct tc956xmac_priv *priv = netdev_priv(dev);
+
+	if (!priv->dma_cap.eee)
+		return -EOPNOTSUPP;
+	return phylink_ethtool_get_eee(priv->phylink, edata);
+#endif
+}
+TC956X_GET_KEEE
+    sed -i \
+      -e '/^static int tc956xmac_ethtool_op_set_eee/e cat tc956x-get-keee.c' \
+      -e '/^static int tc956xmac_ethtool_op_set_eee/,+1s/struct ethtool_eee/struct ethtool_keee/' \
+      -e 's/\.get_eee = tc956xmac_ethtool_op_get_eee,/.get_eee = tc956xmac_get_keee,/' \
+      -e 's/struct ethtool_ts_info \*info/struct kernel_ethtool_ts_info *info/' \
+      -e '/^static int tc956xmac_ethtool_op_set_eee/,/^}/{ /#ifndef DEBUG_EEE/,/^#endif/c\
+\tret = phylink_ethtool_set_eee(priv->phylink, edata);
+}' \
+      -e 's/adv_2p5 \&= ~phydev->eee_broken_modes;/adv_2p5 \&= ~linkmode_to_mii_eee_cap2_t(phydev->eee_disabled_modes);/' \
+      -e 's/adv \&= ~phydev->eee_broken_modes;/adv \&= ~linkmode_to_mii_eee_cap1_t(phydev->eee_disabled_modes);/' \
+      ubuntu/qcom/qps615/tc956xmac_ethtool.c
+    rm tc956x-get-keee.c
+
     cat > ubuntu/qcom/Makefile << 'QCOM_MK'
 subdir-ccflags-y += -Wno-packed-bitfield-compat
 subdir-ccflags-y += -Wno-enum-int-mismatch
