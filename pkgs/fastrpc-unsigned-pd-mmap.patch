@@ -1,0 +1,111 @@
+Subject: [PATCH] misc: fastrpc: restore ADD_PAGES for unsigned DSP loaders
+
+The Qualcomm userspace loader passes a nonzero vaddrin to ADD_PAGES
+when loading ELF headers. Restore the Qualcomm 6.8 behavior for that
+operation only, after successful creation of an unsigned process.
+The address is sent as DSP metadata; the driver still allocates the
+backing pages. Keep secure remote-heap allocation off limits to unsigned
+or unknown processes, and serialize the checks with PD transitions.
+
+---
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -17,6 +17,7 @@
+ #include <linux/sort.h>
+ #include <linux/of_platform.h>
+ #include <linux/rpmsg.h>
++#include <linux/rwsem.h>
+ #include <linux/scatterlist.h>
+ #include <linux/slab.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+@@ -328,6 +329,13 @@
+ 	int client_id;
+ 	int pd;
+ 	bool is_secure_dev;
++	/* Protect PD transitions and the legacy mmap policy that depends on them. */
++	struct rw_semaphore pd_sem;
++	enum {
++		FASTRPC_PD_UNKNOWN,
++		FASTRPC_PD_UNSIGNED,
++		FASTRPC_PD_OTHER,
++	} pd_type;
+ 	/* Flags poll mode state */
+ 	bool poll_mode;
+ 	/* Lock for lists */
+@@ -1764,6 +1772,7 @@
+ 	if (err)
+ 		goto err_invoke;
+ 
++	fl->pd_type = unsigned_module ? FASTRPC_PD_UNSIGNED : FASTRPC_PD_OTHER;
+ 	kfree(args);
+ 
+ 	return 0;
+@@ -1871,6 +1880,7 @@
+ 	filp->private_data = fl;
+ 	spin_lock_init(&fl->lock);
+ 	mutex_init(&fl->mutex);
++	init_rwsem(&fl->pd_sem);
+ 	INIT_LIST_HEAD(&fl->pending);
+ 	INIT_LIST_HEAD(&fl->maps);
+ 	INIT_LIST_HEAD(&fl->mmaps);
+@@ -2188,7 +2198,17 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	if (req.vaddrin) {
++	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR &&
++	    fl->pd_type != FASTRPC_PD_OTHER)
++		return -EINVAL;
++
++	/*
++	 * Match the 6.8 vendor loader ABI: pass the address only as DSP
++	 * metadata for ADD_PAGES in an unsigned PD. The backing buffer is
++	 * still allocated by the driver below, never imported from vaddrin.
++	 */
++	if (req.vaddrin &&
++	    (req.flags != ADSP_MMAP_ADD_PAGES || fl->pd_type != FASTRPC_PD_UNSIGNED)) {
+ 		dev_err(dev, "adding user allocated pages is not supported\n");
+ 		return -EINVAL;
+ 	}
+@@ -2415,22 +2435,33 @@
+ 		err = fastrpc_invoke(fl, argp);
+ 		break;
+ 	case FASTRPC_IOCTL_INIT_ATTACH:
+-		err = fastrpc_init_attach(fl, ROOT_PD);
+-		break;
+ 	case FASTRPC_IOCTL_INIT_ATTACH_SNS:
+-		err = fastrpc_init_attach(fl, SENSORS_PD);
+-		break;
+ 	case FASTRPC_IOCTL_INIT_CREATE_STATIC:
+-		err = fastrpc_init_create_static_process(fl, argp);
+-		break;
+ 	case FASTRPC_IOCTL_INIT_CREATE:
+-		err = fastrpc_init_create_process(fl, argp);
++		/* Never wait for an ioctl whose DSP call may need a callback. */
++		if (!down_write_trylock(&fl->pd_sem))
++			return -EBUSY;
++
++		fl->pd_type = FASTRPC_PD_UNKNOWN;
++		if (cmd == FASTRPC_IOCTL_INIT_CREATE)
++			err = fastrpc_init_create_process(fl, argp);
++		else if (cmd == FASTRPC_IOCTL_INIT_CREATE_STATIC)
++			err = fastrpc_init_create_static_process(fl, argp);
++		else
++			err = fastrpc_init_attach(fl, cmd == FASTRPC_IOCTL_INIT_ATTACH ?
++						     ROOT_PD : SENSORS_PD);
++		if (!err && cmd != FASTRPC_IOCTL_INIT_CREATE)
++			fl->pd_type = FASTRPC_PD_OTHER;
++		up_write(&fl->pd_sem);
+ 		break;
+ 	case FASTRPC_IOCTL_ALLOC_DMA_BUFF:
+ 		err = fastrpc_dmabuf_alloc(fl, argp);
+ 		break;
+ 	case FASTRPC_IOCTL_MMAP:
++		if (!down_read_trylock(&fl->pd_sem))
++			return -EBUSY;
+ 		err = fastrpc_req_mmap(fl, argp);
++		up_read(&fl->pd_sem);
+ 		break;
+ 	case FASTRPC_IOCTL_MUNMAP:
+ 		err = fastrpc_req_munmap(fl, argp);

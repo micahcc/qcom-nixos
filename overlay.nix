@@ -42,6 +42,9 @@ in
         PREEMPT_LAZY = prev.lib.mkForce prev.lib.kernel.no;
         NETWORK_SECMARK = prev.lib.mkForce prev.lib.kernel.yes;
         DAMON = prev.lib.mkForce prev.lib.kernel.no;
+        # FastRPC userspace allocates the CDSP process image via /dev/dma_heap/system.
+        DMABUF_HEAPS = prev.lib.mkForce prev.lib.kernel.yes;
+        DMABUF_HEAPS_SYSTEM = prev.lib.mkForce prev.lib.kernel.yes;
         REGULATOR_QCOM_PM8008 = prev.lib.mkForce prev.lib.kernel.module;
         SCSI_UFS_QCOM = prev.lib.mkForce prev.lib.kernel.module;
       };

@@ -253,7 +253,10 @@ QPS_MAKEFILE
     inherit version;
     modDirVersion = version;
     extraMeta.branch = kernelBranch;
-    kernelPatches = [];
+    kernelPatches = lib.optional (kernelBranch == "7.0") {
+      name = "fastrpc-unsigned-pd-mmap";
+      patch = ./fastrpc-unsigned-pd-mmap.patch;
+    };
 
     src = patchedSrc;
 
