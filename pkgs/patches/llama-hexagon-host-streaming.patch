@@ -1,0 +1,114 @@
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -317,6 +317,7 @@
+     ggml_hexagon_opbatch* op_batch;
+     ggml_hexagon_opqueue* op_queue;
+ 
++    uint64_t stream_epoch = 0;
+     std::unordered_set<ggml_hexagon_shared_buffer *>                     buffers;
+     std::unordered_map<int, std::unique_ptr<ggml_hexagon_shared_buffer>> cloned_buffers;
+     std::unordered_set<ggml_hexagon_session *>                           virt_peers;
+@@ -465,6 +466,7 @@
+     bool     mapped;
+     bool     pinned;
+     bool     extended;
++    uint64_t stream_last_used = 0;
+ 
+     const char * c_name() const { return sess->c_name(); }
+     uint8_t *    base()   const { return mem ? mem->base : nullptr; }
+@@ -2004,14 +2006,27 @@
+ }
+ 
+ void ggml_hexagon_session::mmap_buffers() {
++    // Older FastRPC drivers allocate host IOVA even for delayed DSP mappings.
++    // DSP-side HAP_munmap alone does not reclaim that host address space.
++    static const bool host_streaming = [] {
++        const char * value = getenv("GGML_HEXAGON_HOST_STREAMING");
++        return value && atoi(value) != 0;
++    }();
++
++    if (host_streaming) {
++        // The current batch has not been submitted yet. Drain all earlier
++        // work, including grouped sessions, before changing registrations.
++        flush_pending(true);
++    }
++
+     auto collect_session = [](ggml_hexagon_session * sess, std::unordered_set<ggml_hexagon_shared_buffer *> & unmapped) {
+         for (auto * sbuf : sess->buffers) {
+-            if (!sbuf->mapped) {
++            if (host_streaming || !sbuf->mapped) {
+                 unmapped.insert(sbuf);
+             }
+         }
+         for (auto & [fd, clone] : sess->cloned_buffers) {
+-            if (!clone->mapped) {
++            if (host_streaming || !clone->mapped) {
+                 unmapped.insert(clone.get());
+             }
+         }
+@@ -2023,6 +2038,65 @@
+         collect_session(sub.get(), unmapped);
+     }
+ 
++    if (host_streaming) {
++        // Zero preserves strict batch-only residency. This is a host IOVA
++        // cache budget, independent of the DSP operation-batch VA budget.
++        static const size_t cache_limit = [] {
++            const char * value = getenv("GGML_HEXAGON_HOST_CACHE_MIB");
++            const size_t mib = value ? strtoull(value, nullptr, 10) : 0;
++            // Leave headroom in the 32-bit DMA window for pinned buffers,
++            // alignment and allocations not owned by this cache.
++            return std::min<size_t>(mib, 3072) * 1024 * 1024;
++        }();
++        const uint64_t epoch = ++stream_epoch;
++        size_t resident = 0;
++        std::vector<ggml_hexagon_shared_buffer *> victims;
++        for (auto * sbuf : unmapped) {
++            const bool needed = sbuf->pinned || op_batch->find_buffer(sbuf->fd()) >= 0;
++            if (needed) {
++                sbuf->stream_last_used = epoch;
++            }
++            if (sbuf->mapped || needed) {
++                resident += sbuf->size();
++            }
++            if (sbuf->mapped && !needed) {
++                victims.push_back(sbuf);
++            }
++        }
++        std::sort(victims.begin(), victims.end(), [](const auto * a, const auto * b) {
++            return a->stream_last_used < b->stream_last_used;
++        });
++        for (auto * sbuf : victims) {
++            if (cache_limit && resident <= cache_limit) {
++                break;
++            }
++            // All in-flight work was drained above. Drop DSP references
++            // before allowing the kernel to recycle the host IOVA.
++            int err = htp_iface_munmap(sbuf->sess->handle, sbuf->fd());
++            if (err != 0) {
++                throw std::runtime_error("ggml-hex: streaming DSP unmap failed");
++            }
++            err = fastrpc_munmap(sbuf->sess->domain_id, sbuf->fd(),
++                                 (void *) sbuf->base(), sbuf->size());
++            if (err != 0) {
++                throw std::runtime_error("ggml-hex: streaming host unmap failed");
++            }
++            sbuf->mapped = false;
++            resident -= sbuf->size();
++            HEX_VERBOSE("ggml-hex: %s streaming evicted fd %d size %zu\n",
++                        sbuf->c_name(), sbuf->fd(), sbuf->size());
++        }
++        for (auto it = unmapped.begin(); it != unmapped.end();) {
++            auto * sbuf = *it;
++            const bool needed = sbuf->pinned || op_batch->find_buffer(sbuf->fd()) >= 0;
++            if (!needed || sbuf->mapped) {
++                it = unmapped.erase(it);
++            } else {
++                ++it;
++            }
++        }
++    }
++
+     if (!unmapped.empty()) {
+         std::vector<ggml_hexagon_shared_buffer *> sorted(unmapped.begin(), unmapped.end());
+         std::sort(sorted.begin(), sorted.end(), [](const auto * a, const auto * b) {

@@ -12,6 +12,8 @@
         overlays = [ self.overlays.default ];
         config.allowUnfreePredicate = pkg: builtins.elem (nixpkgs.lib.getName pkg) [
           "qnn-sdk"
+          "qairt-sdk"
+          "qairt-onnx-converter-runtime"
           "hexagon-sdk"
           "qcom-vendor-libs"
           "qcom-fastrpc"
@@ -49,14 +51,18 @@
           # vendor libraries, kernel).
           aarch64Only = {
             inherit (q) qcom-vendor-libs qcom-fastrpc
-                        linux-qcom dragonwing-firmware qairt-dsp-binaries qnn-sdk
+                        linux-qcom linux-qcom-next dragonwing-firmware qairt-dsp-binaries qnn-sdk
                         dsp-smoketest dsp-imagenet-test qai-hub-beit;
           };
           # x86_64 build host only — Hexagon SDK is a cross-compiler. llama-cpp
           # is built here too because it needs hexagon-sdk during compile;
           # the produced binary still targets aarch64.
-          x86Only = {
-            inherit (q) hexagon-sdk llama-cpp llama-cpp-hexagon;
+          x86Only = rec {
+            inherit (q) hexagon-sdk llama-cpp llama-cpp-hexagon qnn-model-lib-generator;
+            qairt-sdk-2_52 = pkgs.callPackage ./pkgs/qairt-sdk-2.52.nix { };
+            qnn-onnx-converter = pkgs.callPackage ./pkgs/qairt-onnx-converter-runtime.nix {
+              qairtSdk = qairt-sdk-2_52;
+            };
           };
         in common
           // nixpkgs.lib.optionalAttrs (system == "aarch64-linux") aarch64Only

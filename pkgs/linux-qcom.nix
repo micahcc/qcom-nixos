@@ -1,50 +1,53 @@
 # Ubuntu's linux-qcom kernel for Qualcomm QCS9100/IQ-9075 platforms
 # Source: https://ppa.launchpadcontent.net/ubuntu-qcom-iot/qcom-ppa/ubuntu
 #
-# Uses Ubuntu's annotations system to generate the exact .config they ship.
-# Must build with GCC 13 to match Ubuntu's toolchain.
-{ lib, fetchurl, buildLinux, runCommand, quilt, python3, gcc13Stdenv, ... }@args:
+# Uses Ubuntu's Qualcomm source-package patch series with a NixOS-generated config.
+# The 6.8 package uses GCC 13 to match its Ubuntu toolchain; newer variants may
+# select a newer compiler through kernelStdenv.
+{ lib
+, fetchurl
+, buildLinux
+, runCommand
+, quilt
+, python3
+, gcc13Stdenv
+, stdenv
+, ppaVersion ? "6.8.0"
+, kernelVersion ? "6.8.12"
+, debVersion ? "1090.95"
+, origHash ? "sha256-JlEhFZcr3wF6SsgmzH0+mwujl9T4XNMw5OT/VMeAYcg="
+, debianHash ? "sha256-YGjA5890BfiB5uDG5q7NWJbBjEcMieQ+iih6YMwRN/o="
+, sourceDirectory ? "linux-6.8"
+, kernelBranch ? "6.8"
+, applyLegacySourceFixes ? true
+, legacyDriverSource ? null
+, kernelStdenv ? gcc13Stdenv
+, kernelConfigOverrides ? { }
+, ignoreConfigErrors ? false
+, ...
+}@args:
 
 let
-  # Latest available 6.8.0 source package in Ubuntu's qcom PPA.
-  ppaVersion = "6.8.0";
-  version = "6.8.12";
-  debVersion = "1090.95";
+  version = kernelVersion;
   ppaBase = "https://ppa.launchpadcontent.net/ubuntu-qcom-iot/qcom-ppa/ubuntu/pool/main/l/linux-qcom";
 
   # Upstream kernel source
   origTarball = fetchurl {
     url = "${ppaBase}/linux-qcom_${ppaVersion}.orig.tar.gz";
-    hash = "sha256-JlEhFZcr3wF6SsgmzH0+mwujl9T4XNMw5OT/VMeAYcg=";
+    hash = origHash;
   };
 
-  # Debian source diff (contains debian/patches/ with quilt series)
+  # Debian source diff carries the Ubuntu/Qualcomm downstream source changes
+  # and packaging metadata; apply any quilt series it includes after that.
   debianDiff = fetchurl {
     url = "${ppaBase}/linux-qcom_${ppaVersion}-${debVersion}.diff.gz";
-    hash = "sha256-YGjA5890BfiB5uDG5q7NWJbBjEcMieQ+iih6YMwRN/o=";
+    hash = debianHash;
   };
 
-  # Patched kernel source: orig + debian patches applied via quilt
-  patchedSrc = runCommand "linux-qcom-${version}-patched" {
-    nativeBuildInputs = [ quilt ];
-  } ''
-    # Extract orig tarball
-    tar xzf ${origTarball}
-    cd linux-6.8
-
-    # Apply debian diff to get debian/ directory
-    gzip -dc ${debianDiff} | patch -p1
-
-    # Apply all kernel patches from debian/patches/ using quilt
-    export QUILT_PATCHES=debian/patches
-    if [ -f debian/patches/series ]; then
-      quilt push -a --fuzz=0
-    fi
-
-    # Clean up quilt state
-    rm -rf .pc
-
-    # Remove broken ubuntu/qcom subdirs (camera/graphics reference ION headers not in this tree)
+  # Source fixups needed by the original 6.8 Nix build. Keep these separate
+  # from Ubuntu's patch series so a newer source can be assessed independently.
+  legacySourceFixes = lib.optionalString applyLegacySourceFixes ''
+    # Remove broken Ubuntu/qcom subdirs (camera/graphics reference ION headers not in this tree)
     # Keep qps615 (tc956x PCIe Ethernet) which the EVK needs for wired networking
     rm -rf ubuntu/qcom/camera ubuntu/qcom/camera-qcm6490 ubuntu/qcom/camera-qcs8300 ubuntu/qcom/camera-qcs9100
     rm -rf ubuntu/qcom/graphics ubuntu/qcom/video
@@ -68,32 +71,201 @@ QCOM_MK
     # that Ubuntu's patched a6xx_catalog.c references. msm_default/ is Ubuntu's working version.
     sed -i '\|obj-\$(CONFIG_DRM_MSM).*+= msm/$|d' drivers/gpu/drm/Makefile
 
-    # Remove custom FORCE-based DTB rules that break dtbs_install (FORCE not available in install phase)
+    # Remove custom FORCE-based DTB rules that break dtbs_install.
     sed -i '/FORCE/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/if_changed,copy/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/if_changed,cat/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/quiet_cmd_cat\|cmd_cat = cat/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/rb3gen2-ia-mezz-ovl\.dtb/d' arch/arm64/boot/dts/qcom/Makefile
     sed -i '/combined-dtb\.dtb/d' arch/arm64/boot/dts/qcom/Makefile
+  '';
+
+  # The 6.8 source carries two board-specific drivers missing from 7.0:
+  # QPS615 switch initialization and Toshiba's TC956x PCIe Ethernet driver.
+  # Keep these ports explicit so they can be reviewed and built independently.
+  legacyDriverIntegration = lib.optionalString (legacyDriverSource != null) ''
+    mkdir -p ubuntu/qcom drivers/pci/controller/misc
+    cp -a ${legacyDriverSource}/ubuntu/qcom/qps615 ubuntu/qcom/
+    cp -a ${legacyDriverSource}/drivers/pci/controller/misc/qps615.c drivers/pci/controller/misc/
+    chmod -R u+w ubuntu/qcom/qps615 drivers/pci/controller/misc/qps615.c
+
+    # Linux 7.0 Kbuild no longer consumes EXTRA_CFLAGS. Preserve the
+    # vendor driver's compile-time defines (including TC956X and PF mode).
+    sed -i -e 's/^EXTRA_CFLAGS[[:space:]]*+=/ccflags-y +=/' \
+      -e 's/^ccflags-y := -Wmissing-prototypes$/ccflags-y += -Wmissing-prototypes/' \
+      ubuntu/qcom/qps615/Makefile
+
+    # Linux 7.0 phylink derives link modes from MAC capabilities and the
+    # selected interface rather than a driver-provided link-mode mask.
+    cat > tc956x-mac-caps.c << 'TC956X_MAC_CAPS'
+static unsigned long tc956xmac_mac_get_caps(struct phylink_config *config,
+                                          phy_interface_t interface)
+{
+	struct tc956xmac_priv *priv = netdev_priv(to_net_dev(config->dev));
+	int max_speed = priv->plat->max_speed;
+	unsigned long caps = MAC_SYM_PAUSE | MAC_ASYM_PAUSE;
+
+	if (priv->plat->port_interface != ENABLE_USXGMII_INTERFACE) {
+		caps |= MAC_10 | MAC_100;
+		if (max_speed <= 0 || max_speed >= SPEED_1000) {
+			caps |= MAC_1000FD;
+			if (priv->plat->tx_queues_to_use <= 1)
+				caps |= MAC_1000HD;
+		}
+	}
+
+	if (priv->plat->has_xgmac) {
+		if (!max_speed || max_speed >= SPEED_2500)
+			caps |= MAC_2500FD;
+		if ((!max_speed || max_speed >= SPEED_5000) &&
+		    priv->plat->port_interface != ENABLE_USXGMII_2_5G_INTERFACE)
+			caps |= MAC_5000FD;
+		if ((!max_speed || max_speed >= SPEED_10000) &&
+		    priv->plat->port_interface != ENABLE_USXGMII_5G_INTERFACE &&
+		    priv->plat->port_interface != ENABLE_USXGMII_2_5G_INTERFACE)
+			caps |= MAC_10000FD;
+	}
+
+	return caps;
+}
+TC956X_MAC_CAPS
+    sed -i -e '/^static void tc956xmac_validate(/r tc956x-mac-caps.c' \
+      -e '/^static void tc956xmac_validate(/,/^}/d' \
+      -e 's/\.validate = tc956xmac_validate,/.mac_get_caps = tc956xmac_mac_get_caps,/' \
+      ubuntu/qcom/qps615/tc956xmac_main.c
+    rm tc956x-mac-caps.c
+    # As in upstream stmmac, speed 0 means no speed override for loopback.
+    sed -i -E 's/phy_loopback\(([^,]+), (true|false)\)/phy_loopback(\1, \2, 0)/g' \
+      ubuntu/qcom/qps615/tc956xmac_{main,selftests}.c
+
+    # Use the kernel EEE API (including the 2.5/5G advertisement register)
+    # instead of passing legacy userspace structs or programming it twice.
+    sed -i \
+      -e 's/struct ethtool_eee edata;/struct ethtool_keee edata = {};/g' \
+      -e '/edata.advertised = 0;/d' \
+      -e '/netdev_info(priv->dev, "Ethtool EEE Setting\\n");/,+6{ /#ifdef TC956X_5_G_2_5_G_EEE_SUPPORT/,/#endif/d; }' \
+      -e '/ret_val |= phy_ethtool_set_eee_2p5/d' \
+      -e 's/!!phy_lookup_setting(speed, duplex, features, true)/phy_check_valid(speed, duplex, features)/' \
+      -e 's/hrtimer_init(\&tx_q->txtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);/hrtimer_setup(\&tx_q->txtimer, tc956xmac_tx_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);/' \
+      -e '/tx_q->txtimer.function = tc956xmac_tx_timer;/d' \
+      -e '/^#include <linux\/slab.h>/a #include <linux/vmalloc.h>' \
+      ubuntu/qcom/qps615/tc956xmac_main.c
+
+    # Keep the legacy get-EEE struct for the vendor PF/VF mailbox protocol.
+    # Only the ethtool callbacks exposed to the kernel use the new structs.
+    cat > tc956x-get-keee.c << 'TC956X_GET_KEEE'
+static int tc956xmac_get_keee(struct net_device *dev, struct ethtool_keee *edata)
+{
+#ifdef TC956X_SRIOV_VF
+	struct ethtool_eee legacy = {};
+	int ret = tc956xmac_ethtool_op_get_eee(dev, &legacy);
+
+	if (ret)
+		return ret;
+	ethtool_convert_legacy_u32_to_link_mode(edata->supported, legacy.supported);
+	ethtool_convert_legacy_u32_to_link_mode(edata->advertised, legacy.advertised);
+	ethtool_convert_legacy_u32_to_link_mode(edata->lp_advertised, legacy.lp_advertised);
+	edata->eee_active = legacy.eee_active;
+	edata->eee_enabled = legacy.eee_enabled;
+	edata->tx_lpi_enabled = legacy.tx_lpi_enabled;
+	edata->tx_lpi_timer = legacy.tx_lpi_timer;
+	return 0;
+#else
+	struct tc956xmac_priv *priv = netdev_priv(dev);
+
+	if (!priv->dma_cap.eee)
+		return -EOPNOTSUPP;
+	return phylink_ethtool_get_eee(priv->phylink, edata);
+#endif
+}
+TC956X_GET_KEEE
+    sed -i \
+      -e '/^static int tc956xmac_ethtool_op_set_eee/e cat tc956x-get-keee.c' \
+      -e '/^static int tc956xmac_ethtool_op_set_eee/,+1s/struct ethtool_eee/struct ethtool_keee/' \
+      -e 's/\.get_eee = tc956xmac_ethtool_op_get_eee,/.get_eee = tc956xmac_get_keee,/' \
+      -e 's/struct ethtool_ts_info \*info/struct kernel_ethtool_ts_info *info/' \
+      -e '/^static int tc956xmac_ethtool_op_set_eee/,/^}/{ /#ifndef DEBUG_EEE/,/^#endif/c\
+\tret = phylink_ethtool_set_eee(priv->phylink, edata);
+}' \
+      -e 's/adv_2p5 \&= ~phydev->eee_broken_modes;/adv_2p5 \&= ~linkmode_to_mii_eee_cap2_t(phydev->eee_disabled_modes);/' \
+      -e 's/adv \&= ~phydev->eee_broken_modes;/adv \&= ~linkmode_to_mii_eee_cap1_t(phydev->eee_disabled_modes);/' \
+      ubuntu/qcom/qps615/tc956xmac_ethtool.c
+    rm tc956x-get-keee.c
+
+    cat > ubuntu/qcom/Makefile << 'QCOM_MK'
+subdir-ccflags-y += -Wno-packed-bitfield-compat
+subdir-ccflags-y += -Wno-enum-int-mismatch
+obj-y += qps615/
+QCOM_MK
+    if ! grep -Fq 'obj-$(CONFIG_ARCH_QCOM) += qcom/' ubuntu/Makefile; then
+      printf '\nobj-$(CONFIG_ARCH_QCOM) += qcom/\n' >> ubuntu/Makefile
+    fi
+
+    cat > drivers/pci/controller/misc/Kconfig << 'QPS_KCONFIG'
+# SPDX-License-Identifier: GPL-2.0
+config QCOM_QPS615_PCIE_SWITCH
+  bool "QCOM QPS615 PCIe Switch Driver"
+  depends on PCI
+  help
+    Enable and initialize the QPS615 PCIe switch through I2C.
+QPS_KCONFIG
+    cat > drivers/pci/controller/misc/Makefile << 'QPS_MAKEFILE'
+# SPDX-License-Identifier: GPL-2.0
+obj-$(CONFIG_QCOM_QPS615_PCIE_SWITCH) += qps615.o
+QPS_MAKEFILE
+    if ! grep -Fq 'drivers/pci/controller/misc/Kconfig' drivers/pci/controller/Kconfig; then
+      sed -i '/^endmenu/i source "drivers/pci/controller/misc/Kconfig"' drivers/pci/controller/Kconfig
+    fi
+    if ! grep -Fq 'obj-y += misc/' drivers/pci/controller/Makefile; then
+      printf '\nobj-y += misc/\n' >> drivers/pci/controller/Makefile
+    fi
+  '';
+
+  # Patched kernel source: Ubuntu's source diff and quilt series, then explicit
+  # board-specific source ports and optional legacy Nix-only source fixes.
+  patchedSrc = runCommand "linux-qcom-${version}-patched" {
+    nativeBuildInputs = [ quilt ];
+  } ''
+    # Extract orig tarball
+    tar xzf ${origTarball}
+    cd ${sourceDirectory}
+
+    # Apply debian diff to get debian/ directory
+    gzip -dc ${debianDiff} | patch -p1
+
+    # Apply all kernel patches from debian/patches/ using quilt
+    export QUILT_PATCHES=debian/patches
+    if [ -f debian/patches/series ]; then
+      quilt push -a --fuzz=0
+    fi
+
+    # Clean up quilt state
+    rm -rf .pc
+
+    ${legacySourceFixes}
+    ${legacyDriverIntegration}
 
     cd ..
-    mv linux-6.8 $out
+    mv ${sourceDirectory} $out
   '';
 
   linuxArgs = {
     inherit version;
     modDirVersion = version;
-    extraMeta.branch = "6.8";
-    kernelPatches = [];
+    extraMeta.branch = kernelBranch;
+    kernelPatches = lib.optional (kernelBranch == "7.0") {
+      name = "fastrpc-unsigned-pd-mmap";
+      patch = ./fastrpc-unsigned-pd-mmap.patch;
+    };
 
     src = patchedSrc;
 
     # Let NixOS handle config generation normally (autoModules = true by default).
     # We only need structuredExtraConfig for Qualcomm-specific options and to disable
     # modules that reference APIs removed by Ubuntu's patches.
-    ignoreConfigErrors = false;
+    ignoreConfigErrors = ignoreConfigErrors;
 
-    structuredExtraConfig = with lib.kernel; {
+    structuredExtraConfig = (with lib.kernel; {
       # Match Ubuntu's scheduler/preemption settings. Full preemption + HZ=1000
       # is critical for CDSP fastrpc: qcom_sysmon sends notifications to DSPs
       # with a 5s timeout, and the kernel thread processing DSP responses must
@@ -265,10 +437,10 @@ QCOM_MK
       # Match Ubuntu's CMA layout (7 areas of ~4.6MB instead of 19 of ~1.7MB)
       # so fastrpc's larger contiguous allocations don't fail with ENOMEM.
       CMA_AREAS = lib.mkForce (freeform "7");
-    };
+    }) // kernelConfigOverrides;
 
     # Use GCC 13 to match Ubuntu's build toolchain
-    stdenv = gcc13Stdenv;
+    stdenv = kernelStdenv;
 
     # GCC 13.4 (NixOS) is stricter than 13.3 (Ubuntu) - these were warnings in 13.3
     extraMakeFlags = [
