@@ -259,23 +259,28 @@ cache at model load and can't resize it on the fly.
 
 ### QAIRT ONNX conversion on x86_64
 
-QAIRT 2.45's host converter requires Python 3.10. The experimental
-`qnn-onnx-converter` flake package uses a pinned older nixpkgs for that ABI;
-it does not change the board runtime. From this checkout on x86_64:
+The default x86_64 `qnn-onnx-converter` uses QAIRT 2.52 and Python 3.12
+from the main nixpkgs input. Obtain `v2.52.0.261104.zip` from Qualcomm
+Software Center and add the approved archive to the local Nix store:
 
 ```sh
-NIXPKGS_ALLOW_UNFREE=1 nix run --impure .#qnn-onnx-converter -- --help
-NIXPKGS_ALLOW_UNFREE=1 nix run --impure .#qnn-onnx-converter -- -i model.onnx -o model.cpp
-NIXPKGS_ALLOW_UNFREE=1 nix run --impure .#qnn-model-lib-generator -- \
-  -c model.cpp -b model.bin -t x86_64-linux-clang -o ./model-lib
+nix-store --add-fixed sha256 ~/Downloads/v2.52.0.261104.zip
+nix run .#qnn-onnx-converter -- -i model.onnx -o model.cpp
 ```
 
-A locally generated ONNX Add model was converted to C++/weights and compiled
-into an x86_64 library. This does **not** validate aarch64 cross-compilation,
-HTP execution, or Inkling conversion. The packaged ONNX and ONNX Runtime
-versions are older than Qualcomm's documented versions. `onnxsim` 0.4.36 is
-included and tested with a small model. QAIRT and its generated artifacts are subject
-to Qualcomm's license terms.
+The converter's install check converts a small ONNX Add graph. The 2.52
+wrapper does not bundle optional ONNX Runtime symbolic shape inference or
+`onnxsim` simplification; the converter falls back to standard ONNX shape
+inference. The check does not validate aarch64 cross-compilation, HTP
+execution, or model quality.
+Use the matching QAIRT 2.52 SDK (`.#qairt-sdk-2_52`) for subsequent tools;
+the existing `.#qnn-model-lib-generator` export is still QAIRT 2.45.
+This change does not update the board runtime or its DSP libraries.
+
+For existing QAIRT 2.45 workflows, use `nix run ./legacy/qairt-2.45 -- …`
+from this checkout. Only that separate flake pins an older nixpkgs for the
+Python 3.10 and LLVM 14 dependencies (and includes `onnxsim` 0.4.36).
+QAIRT and its generated artifacts are subject to Qualcomm's license terms.
 
 ### Build architecture and copying outputs
 

@@ -2,10 +2,8 @@
   description = "NixOS modules and packages for Qualcomm Hexagon DSP / FastRPC platforms.";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
-  # QAIRT 2.45 converter extensions are linked to Python 3.10.
-  inputs.nixpkgs-qairt.url = "github:NixOS/nixpkgs/50ab793786d9de88ee30ec4e4c24fb4236fc2674";
 
-  outputs = { self, nixpkgs, nixpkgs-qairt }:
+  outputs = { self, nixpkgs }:
     let
       systems = [ "aarch64-linux" "x86_64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
@@ -14,6 +12,8 @@
         overlays = [ self.overlays.default ];
         config.allowUnfreePredicate = pkg: builtins.elem (nixpkgs.lib.getName pkg) [
           "qnn-sdk"
+          "qairt-sdk"
+          "qairt-onnx-converter-runtime"
           "hexagon-sdk"
           "qcom-vendor-libs"
           "qcom-fastrpc"
@@ -57,12 +57,12 @@
           # x86_64 build host only — Hexagon SDK is a cross-compiler. llama-cpp
           # is built here too because it needs hexagon-sdk during compile;
           # the produced binary still targets aarch64.
-          x86Only = {
+          x86Only = rec {
             inherit (q) hexagon-sdk llama-cpp llama-cpp-hexagon qnn-model-lib-generator;
-            qnn-onnx-converter = (import nixpkgs-qairt {
-              inherit system;
-              config.allowUnfree = true;
-            }).callPackage ./pkgs/qnn-onnx-converter.nix { };
+            qairt-sdk-2_52 = pkgs.callPackage ./pkgs/qairt-sdk-2.52.nix { };
+            qnn-onnx-converter = pkgs.callPackage ./pkgs/qairt-onnx-converter-runtime.nix {
+              qairtSdk = qairt-sdk-2_52;
+            };
           };
         in common
           // nixpkgs.lib.optionalAttrs (system == "aarch64-linux") aarch64Only
