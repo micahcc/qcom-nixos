@@ -1,0 +1,60 @@
+Subject: [PATCH] misc: fastrpc: validate non-mapped output copy ranges
+
+The remote can change the shared argument descriptors. Validate the copied
+output source and length before using them as a kernel memory range. Bound
+writes by the caller's requested length, and prevent reads from the metadata
+or from outside the current invocation's payload. Keep mapped outputs and
+fdlist cleanup on their existing paths.
+
+On IQ-9075 the SDK's vocabulary context startup returned a descriptor with
+source 0x02000000 and length 16. The driver passed it to __arch_copy_to_user
+as a kernel source and hit a paging fault. Reject the malformed descriptor
+without assuming why the shared metadata changed.
+
+---
+ drivers/misc/fastrpc.c | 26 ++++++++++++++++++++++++--
+ 1 file changed, 24 insertions(+), 2 deletions(-)
+
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -1325,6 +1325,9 @@ static int fastrpc_put_args(struct fastrpc_invoke_ctx *ctx,
+ 	union fastrpc_remote_arg *rpra = ctx->rpra;
+ 	struct fastrpc_user *fl = ctx->fl;
+ 	struct fastrpc_map *mmap = NULL;
++	u64 base = 0;
++	u64 limit = 0;
++	int metalen = 0;
+ 	int i, inbufs;
+ 	int ret = 0;
+ 
+@@ -1332,9 +1335,28 @@ static int fastrpc_put_args(struct fastrpc_invoke_ctx *ctx,
+ 
+ 	for (i = inbufs; i < ctx->nbufs; ++i) {
+ 		if (!ctx->maps[i]) {
+-			void *src = (void *)(uintptr_t)rpra[i].buf.pv;
++			u64 pv = READ_ONCE(rpra[i].buf.pv);
++			u64 len = READ_ONCE(rpra[i].buf.len);
+ 			void *dst = (void *)(uintptr_t)ctx->args[i].ptr;
+-			u64 len = rpra[i].buf.len;
++			void *src;
++
++			if (!len)
++				continue;
++
++			if (!limit) {
++				base = (uintptr_t)ctx->buf->virt;
++				limit = min_t(u64, ctx->buf->size, ctx->msg_sz);
++				metalen = fastrpc_get_meta_size(ctx);
++			}
++			if (len > ctx->args[i].length || pv < base ||
++			    pv - base < metalen || pv - base > limit ||
++			    len > limit - (pv - base)) {
++				dev_err_ratelimited(fl->sctx->dev,
++						    "invalid RPC output descriptor %d\n", i);
++				ret = -EPROTO;
++				goto cleanup_fdlist;
++			}
++			src = (void *)(uintptr_t)pv;
+ 
+ 			if (!kernel) {
+ 				if (copy_to_user((void __user *)dst, src, len)) {
