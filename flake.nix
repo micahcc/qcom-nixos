@@ -7,6 +7,19 @@
     let
       systems = [ "aarch64-linux" "x86_64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      mkReferenceEvk = extraModules: nixpkgs.lib.nixosSystem {
+        system = "aarch64-linux";
+        specialArgs.pkgsX86 = import nixpkgs {
+          system = "x86_64-linux";
+          config.allowUnfree = true;
+          overlays = [ self.overlays.default ];
+        };
+        modules = [
+          self.nixosModules.default
+          { nixpkgs.overlays = [ self.overlays.default ]; }
+          ./examples/iq-9075-evk/configuration.nix
+        ] ++ extraModules;
+      };
       pkgsFor = system: import nixpkgs {
         inherit system;
         overlays = [ self.overlays.default ];
@@ -79,17 +92,39 @@
       #
       #   nix build .#nixosConfigurations.iq-9075-evk.config.system.build.diskImage
       #   nix build .#nixosConfigurations.iq-9075-evk.config.system.build.flashScript
-      nixosConfigurations.iq-9075-evk = nixpkgs.lib.nixosSystem {
+      nixosConfigurations.iq-9075-evk = mkReferenceEvk [ ];
+
+      # These two configurations form an offline NVMe installation pair.
+      nixosConfigurations.iq-9075-evk-nvme = mkReferenceEvk [
+        ({ lib, ... }: {
+          networking.hostName = lib.mkForce "iq-9075-evk-nvme";
+          # The paired example uses only serial-console login.
+          services.openssh.enable = lib.mkForce false;
+          hardware.qualcomm.iq-9075-evk = {
+            firmware.enable = lib.mkForce false;
+            diskImage.enable = lib.mkForce false;
+            externalStorage = {
+              enable = true;
+              # Replace this with the target drive's /dev/disk/by-id/ path.
+              rootDevice = lib.mkDefault "/dev/disk/by-id/nvme-REPLACE_WITH_DRIVE_ID-part1";
+              espDevice = "/dev/disk/by-partlabel/efi";
+            };
+          };
+        })
+      ];
+
+      nixosConfigurations.iq-9075-evk-installer = nixpkgs.lib.nixosSystem {
         system = "aarch64-linux";
-        specialArgs.pkgsX86 = import nixpkgs {
-          system = "x86_64-linux";
-          config.allowUnfree = true;
-          overlays = [ self.overlays.default ];
-        };
         modules = [
-          self.nixosModules.default
-          { nixpkgs.overlays = [ self.overlays.default ]; }
-          ./examples/iq-9075-evk/configuration.nix
+          self.nixosModules.ufsInstaller
+          {
+            networking.hostName = "iq-9075-evk-installer";
+            system.stateVersion = "25.11";
+            # Example-only serial-console credential; replace before deployment.
+            users.users.root.initialPassword = "qcom";
+            hardware.qualcomm.iq-9075-evk.diskImage.nvmeInstaller =
+              self.nixosConfigurations.iq-9075-evk-nvme.config.system.build.flashScript;
+          }
         ];
       };
     };
