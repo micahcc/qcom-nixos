@@ -3,7 +3,12 @@
 # Resolves protection domain locator queries (tms/servreg etc.) from DSPs.
 # Required for CDSP/ADSP boot to complete on Qualcomm platforms. Runs both in
 # initrd (pre-udev DSP probe) and post-switch-root.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm.pdMapper;
   pd-mapper = pkgs.qualcomm.pd-mapper;
@@ -27,10 +32,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    assertions = [{
-      assertion = config.hardware.qualcomm.qrtr.enable;
-      message = "hardware.qualcomm.pdMapper requires hardware.qualcomm.qrtr.";
-    }];
+    assertions = [
+      {
+        assertion = config.hardware.qualcomm.qrtr.enable;
+        message = "hardware.qualcomm.pdMapper requires hardware.qualcomm.qrtr.";
+      }
+    ];
 
     boot.initrd.systemd.storePaths = [ "${pd-mapper}/bin/pd-mapper" ];
 

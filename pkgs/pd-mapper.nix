@@ -1,5 +1,11 @@
 # pd-mapper - Qualcomm Protection Domain mapper service
-{ lib, stdenv, fetchFromGitHub, qrtr, xz }:
+{
+  lib,
+  stdenv,
+  fetchFromGitHub,
+  qrtr,
+  xz,
+}:
 
 stdenv.mkDerivation {
   pname = "pd-mapper";
@@ -14,7 +20,10 @@ stdenv.mkDerivation {
 
   patches = [ ./pd-mapper-enumerate.patch ];
 
-  buildInputs = [ qrtr xz ];
+  buildInputs = [
+    qrtr
+    xz
+  ];
 
   makeFlags = [ "prefix=$(out)" ];
 

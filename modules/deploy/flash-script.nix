@@ -1,11 +1,17 @@
-# Builds the flash script that uses qdl to flash NixOS + firmware to the IQ-9075 EVK.
-# The flash script runs on the x86_64 host, not on the aarch64 target.
+# Builds the IQ-9075 EVK deployment script. For UFS, it runs qdl on the
+# x86_64 host. For external storage, it runs nixos-install on the board.
 #
 # Enable with: hardware.qualcomm.iq-9075-evk.flashScript.enable = true;
 # Exposes:     config.system.build.flashScript
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm.iq-9075-evk.flashScript;
+  external = config.hardware.qualcomm.iq-9075-evk.externalStorage.enable or false;
   firmware = config.system.build.firmware;
 
   # Flash script runs on x86_64 host, not aarch64 target
@@ -40,7 +46,8 @@ let
 
     Environment:
       FIRMWARE_DIR  Path to firmware binaries (default: from nix store)
-      DISK_IMAGE    Path to NixOS disk image (default: nix-built image)
+      DISK_IMAGE    Path to an image in the configured raw or sparse format
+                    (default: nix-built image)
 
     To enter EDL mode:
       1. Turn ON DIP switch SW2-3 (push up)
@@ -79,15 +86,33 @@ let
     }
 
     generate_rawprogram0() {
-      local img_size_bytes
-      img_size_bytes=$(stat -c%s "$DISK_IMAGE")
-      local img_size_kb=$(( img_size_bytes / 1024 ))
-      local img_sectors=$(( img_size_bytes / 4096 ))
+      local img_sectors sparse=false
+      ${
+        if config.hardware.qualcomm.iq-9075-evk.diskImage.swapSizeMB > 0 then
+          ''
+            local magic block_size
+            # Android sparse header: magic at offset 0, block size and total blocks at 12.
+            magic=$(od -An -tx4 -j0 -N4 "$DISK_IMAGE" | tr -d '[:space:]')
+            read -r block_size img_sectors < <(od -An -tu4 -j12 -N8 "$DISK_IMAGE")
+            if [[ "$magic" != ed26ff3a || "$block_size" != 4096 || "$img_sectors" == 0 ]]; then
+              echo "Expected a 4096-byte block Android sparse DISK_IMAGE." >&2
+              return 1
+            fi
+            sparse=true
+          ''
+        else
+          ''
+            local img_size_bytes
+            img_size_bytes=$(stat -c%s "$DISK_IMAGE")
+            img_sectors=$(( img_size_bytes / 4096 ))
+          ''
+      }
+      local img_size_kb=$(( img_sectors * 4 ))
 
       cat <<XML
     <?xml version="1.0" ?>
     <data>
-      <program start_sector="0" size_in_KB="$img_size_kb.0" physical_partition_number="0" partofsingleimage="false" file_sector_offset="0" num_partition_sectors="$img_sectors" readbackverify="false" filename="$DISK_IMAGE" sparse="false" start_byte_hex="0x0" SECTOR_SIZE_IN_BYTES="4096" label="disk"/>
+      <program start_sector="0" size_in_KB="$img_size_kb.0" physical_partition_number="0" partofsingleimage="false" file_sector_offset="0" num_partition_sectors="$img_sectors" readbackverify="false" filename="$DISK_IMAGE" sparse="$sparse" start_byte_hex="0x0" SECTOR_SIZE_IN_BYTES="4096" label="disk"/>
     </data>
     XML
     }
@@ -284,7 +309,7 @@ let
 in
 {
   options.hardware.qualcomm.iq-9075-evk.flashScript = {
-    enable = lib.mkEnableOption "IQ-9075 EVK qdl flash script (system.build.flashScript)";
+    enable = lib.mkEnableOption "IQ-9075 EVK deployment script (system.build.flashScript)";
 
     scriptName = lib.mkOption {
       type = lib.types.str;
@@ -294,7 +319,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    assertions = [
+    assertions = lib.optionals (!external) [
       {
         assertion = config.hardware.qualcomm.iq-9075-evk.firmware.enable;
         message = "hardware.qualcomm.iq-9075-evk.flashScript requires firmware to be enabled.";
@@ -305,6 +330,13 @@ in
       }
     ];
 
-    system.build.flashScript = flashScript;
+    system.build.flashScript =
+      if external then
+        import ./install-external.nix {
+          inherit config lib pkgs;
+          inherit (cfg) scriptName;
+        }
+      else
+        flashScript;
   };
 }

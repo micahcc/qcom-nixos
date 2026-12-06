@@ -3,7 +3,12 @@
 # `libcdsprpc.so` falls back to /usr/lib/dsp/cdsp/ for DSP shells and skel
 # libraries. We populate `/run/qcom-dsp` with a buildEnv merge of
 # `dspPaths` and symlink it into `/usr/lib/dsp/cdsp` so that path is real.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm.fastrpc;
   qcom-dsp = pkgs.buildEnv {
@@ -21,7 +26,7 @@ in
 
     dspPaths = lib.mkOption {
       type = lib.types.listOf lib.types.path;
-      default = [];
+      default = [ ];
       description = ''
         Directories to merge into `/run/qcom-dsp` (via `pkgs.buildEnv`).
         Should contain DSP shells (`fastrpc_shell_3`) and skel libraries
@@ -41,7 +46,7 @@ in
       ACTION=="add", SUBSYSTEM=="misc", KERNEL=="fastrpc-*", MODE="0666", TAG+="systemd"
     '';
 
-    system.activationScripts.qcom-dsp = lib.mkIf (cfg.dspPaths != []) ''
+    system.activationScripts.qcom-dsp = lib.mkIf (cfg.dspPaths != [ ]) ''
       ln -sfn ${qcom-dsp} /run/qcom-dsp
       mkdir -p /usr/lib/dsp
       ln -sfn /run/qcom-dsp /usr/lib/dsp/cdsp

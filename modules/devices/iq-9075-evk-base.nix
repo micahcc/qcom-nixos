@@ -5,30 +5,65 @@
 # service, QNN environment variables, allowUnfree for Qualcomm packages.
 #
 # Automatically activated when hardware.qualcomm.device = "iq-9075-evk".
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm;
+  storage = cfg.iq-9075-evk.externalStorage;
 in
 {
-  options.hardware.qualcomm.iq-9075-evk.qnnEnvironment = lib.mkOption {
-    type = lib.types.bool;
-    default = true;
-    description = ''
-      Whether to set QNN environment variables (ADSP_LIBRARY_PATH, QNN_SDK_ROOT).
-      Disable if you want to manage these yourself.
-    '';
+  options.hardware.qualcomm.iq-9075-evk = {
+    qnnEnvironment = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether to set QNN environment variables (ADSP_LIBRARY_PATH, QNN_SDK_ROOT).
+        Disable if you want to manage these yourself.
+      '';
+    };
+
+    externalStorage = {
+      enable = lib.mkEnableOption "installation onto a non-UFS root filesystem using nixos-install";
+
+      rootDevice = lib.mkOption {
+        type = lib.types.nonEmptyStr;
+        example = "/dev/disk/by-uuid/01234567-89ab-cdef-0123-456789abcdef";
+        description = "The ext4 root partition to mount at / when external storage is enabled.";
+      };
+
+      espDevice = lib.mkOption {
+        type = lib.types.nonEmptyStr;
+        example = "/dev/disk/by-uuid/12CE-A600";
+        description = ''
+          The firmware-readable FAT EFI System Partition to mount at /boot.
+          This can be the existing UFS ESP even when the root filesystem is on another drive.
+        '';
+      };
+
+      initrdKernelModules = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ "nvme" ];
+        description = "Storage driver modules to load in the initrd. Adjust for non-NVMe drives.";
+      };
+    };
   };
 
   config = lib.mkIf (cfg.device == "iq-9075-evk") {
     # Allow unfree Qualcomm packages
-    nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [
-      "qnn-sdk"
-      "hexagon-sdk"
-      "qcom-vendor-libs"
-      "qcom-fastrpc"
-      "qairt-dsp-binaries"
-      "qai-hub-beit-w8a16"
-    ];
+    nixpkgs.config.allowUnfreePredicate =
+      pkg:
+      builtins.elem (lib.getName pkg) [
+        "qnn-sdk"
+        "hexagon-sdk"
+        "qcom-vendor-libs"
+        "qcom-fastrpc"
+        "qairt-dsp-binaries"
+        "qai-hub-beit-w8a16"
+      ];
 
     # GRUB bootloader (UEFI, no EFI vars — UFS firmware handles boot order)
     boot.loader.grub.enable = true;
@@ -36,22 +71,32 @@ in
     boot.loader.grub.efiInstallAsRemovable = true;
     boot.loader.grub.device = "nodev";
     boot.loader.efi.canTouchEfiVariables = false;
+    boot.loader.grub.extraEntries = lib.mkIf storage.enable ''
+      if search --file --set=ufs_recovery /EFI/nixos-ufs/BOOTAA64.EFI; then
+        menuentry 'UFS recovery' --id nixos-ufs {
+          chainloader ($ufs_recovery)/EFI/nixos-ufs/BOOTAA64.EFI
+        }
+      fi
+    '';
 
-    # Filesystems (UFS LUN 0 layout: GPT with ESP + root)
+    # Keep the flashed UFS layout as the default. Fresh installs use the
+    # preformatted partitions mounted by the operator during nixos-install.
     fileSystems."/" = {
-      device = "/dev/disk/by-label/nixos";
+      device = if storage.enable then storage.rootDevice else "/dev/disk/by-label/nixos";
       fsType = "ext4";
-      autoResize = true;
+      autoResize = !storage.enable;
     };
 
     fileSystems."/boot" = {
-      device = "/dev/disk/by-label/ESP";
+      device = if storage.enable then storage.espDevice else "/dev/disk/by-label/ESP";
       fsType = "vfat";
-      options = [ "nofail" ];
+      # A missing ESP should not go unnoticed during bootloader updates.
+      options = lib.mkIf (!storage.enable) [ "nofail" ];
     };
 
-    # Grow the root partition to fill the LUN on first boot
-    boot.growPartition = true;
+    # Grow the root partition to fill the LUN only for flashed UFS images.
+    boot.growPartition = !storage.enable;
+    boot.initrd.kernelModules = lib.mkIf storage.enable storage.initrdKernelModules;
 
     # UFS + USB modules needed in initrd for root mount
     boot.initrd.availableKernelModules = lib.mkForce [
@@ -66,7 +111,7 @@ in
       "console=ttyMSM0,115200n8"
       "earlycon"
       "pcie_pme=nomsi"
-      "rootwait"  # UFS PHY init is slow on cold boot; without this, initrd fails to mount root
+      "rootwait" # UFS PHY init is slow on cold boot; without this, initrd fails to mount root
     ];
 
     # Make /nix/store writable so nix-daemon can create .links and write store paths

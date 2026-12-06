@@ -2,7 +2,12 @@
 #
 # Required by pd-mapper and any QMI client. Runs in initrd (so pd-mapper can
 # come up before DSPs probe via udev) and post-switch-root.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm.qrtr;
   qrtr = pkgs.qualcomm.qrtr;
@@ -17,7 +22,10 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    boot.initrd.kernelModules = [ "qrtr" "qrtr_smd" ];
+    boot.initrd.kernelModules = [
+      "qrtr"
+      "qrtr_smd"
+    ];
     boot.initrd.systemd.storePaths = [ "${qrtr}/bin/qrtr-ns" ];
 
     boot.initrd.systemd.services.qrtr-ns = {

@@ -1,7 +1,16 @@
 # tqftpserv - TFTP server over QRTR for Qualcomm DSP firmware loading
 # DSPs request fastrpc_shell and skel libraries via TFTP over QRTR;
 # this daemon serves them from /lib/firmware (or the sysfs firmware path).
-{ lib, stdenv, fetchFromGitHub, meson, ninja, pkg-config, zstd, qrtr }:
+{
+  lib,
+  stdenv,
+  fetchFromGitHub,
+  meson,
+  ninja,
+  pkg-config,
+  zstd,
+  qrtr,
+}:
 
 stdenv.mkDerivation {
   pname = "tqftpserv";
@@ -14,8 +23,15 @@ stdenv.mkDerivation {
     hash = "sha256-tXxiunBMbmHcko4tqgMXvOEZrMeqk4quybV1PukW0U0=";
   };
 
-  nativeBuildInputs = [ meson ninja pkg-config ];
-  buildInputs = [ zstd qrtr ];
+  nativeBuildInputs = [
+    meson
+    ninja
+    pkg-config
+  ];
+  buildInputs = [
+    zstd
+    qrtr
+  ];
 
   mesonFlags = [
     "-Dsystemd-unit-prefix=${placeholder "out"}/lib/systemd/system"

@@ -1,15 +1,16 @@
 # llama.cpp with the Adreno OpenCL backend for Qualcomm aarch64 systems.
 # This target-native variant intentionally omits the x86_64-hosted Hexagon SDK.
-{ lib
-, stdenv
-, buildPackages
-, fetchFromGitHub
-, cmake
-, nodejs
-, curl
-, python3
-, opencl-headers
-, ocl-icd
+{
+  lib,
+  stdenv,
+  buildPackages,
+  fetchFromGitHub,
+  cmake,
+  nodejs,
+  curl,
+  python3,
+  opencl-headers,
+  ocl-icd,
 }:
 
 let
@@ -26,8 +27,16 @@ stdenv.mkDerivation {
     hash = "sha256-rWOhgQUOtpF6KhHuGnY9iFj6YiSjiscGGdwMFji8gwo=";
   };
 
-  nativeBuildInputs = [ cmake python3 nodejs ];
-  buildInputs = [ curl opencl-headers ocl-icd ];
+  nativeBuildInputs = [
+    cmake
+    python3
+    nodejs
+  ];
+  buildInputs = [
+    curl
+    opencl-headers
+    ocl-icd
+  ];
 
   cmakeFlags = [
     "-DLLAMA_BUILD_SERVER=ON"

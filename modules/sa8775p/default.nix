@@ -7,7 +7,12 @@
 #   - dragonwing-firmware as the platformPackage for runtime DSP firmware.
 #   - qairt-dsp-binaries v73 + dragonwing DSP shells as the FastRPC dspPaths.
 #   - Drop gpdsp `.jsn` locator files (Ubuntu's pd-mapper does not serve them).
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm;
   isSa8775p = cfg.platform == "sa8775p";
@@ -36,7 +41,10 @@ in
       # Ubuntu's pd-mapper does NOT serve gpdsp PDs (only adsp, cdsp).
       # Including gpdspr.jsn / gpdsp1r.jsn causes CDSPs to attempt registration
       # with PDs that no DSP firmware registers, leaving CDSP1 stuck.
-      dropFiles = lib.mkDefault [ "gpdspr.jsn" "gpdsp1r.jsn" ];
+      dropFiles = lib.mkDefault [
+        "gpdspr.jsn"
+        "gpdsp1r.jsn"
+      ];
     };
 
     hardware.qualcomm.fastrpc.dspPaths = lib.mkDefault [

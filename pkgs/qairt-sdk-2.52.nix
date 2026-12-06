@@ -5,14 +5,15 @@
 # Source is a Qualcomm Software Center download and cannot be fetched
 # non-interactively. Add the approved archive to the Nix store first:
 #   nix-store --add-fixed sha256 ~/Downloads/v2.52.0.261104.zip
-{ lib
-, stdenv
-, requireFile
-, autoPatchelfHook
-, makeWrapper
-, unzip
-, libcxx
-, llvmPackages
+{
+  lib,
+  stdenv,
+  requireFile,
+  autoPatchelfHook,
+  makeWrapper,
+  unzip,
+  libcxx,
+  llvmPackages,
 }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "qairt-sdk";
@@ -28,8 +29,16 @@ stdenv.mkDerivation (finalAttrs: {
     '';
   };
 
-  nativeBuildInputs = [ unzip autoPatchelfHook makeWrapper ];
-  buildInputs = [ stdenv.cc.cc.lib libcxx llvmPackages.libunwind ];
+  nativeBuildInputs = [
+    unzip
+    autoPatchelfHook
+    makeWrapper
+  ];
+  buildInputs = [
+    stdenv.cc.cc.lib
+    libcxx
+    llvmPackages.libunwind
+  ];
 
   # FastRPC is supplied by the device image rather than nixpkgs.
   autoPatchelfIgnoreMissingDeps = [
@@ -51,7 +60,9 @@ stdenv.mkDerivation (finalAttrs: {
 
   installPhase = ''
     sdk=qairt/${finalAttrs.version}
-    host_dir=${if stdenv.hostPlatform.isAarch64 then "aarch64-oe-linux-gcc11.2" else "x86_64-linux-clang"}
+    host_dir=${
+      if stdenv.hostPlatform.isAarch64 then "aarch64-oe-linux-gcc11.2" else "x86_64-linux-clang"
+    }
     mkdir -p "$out/bin" "$out/lib" "$out/include" "$out/share"
     cp -a "$sdk/bin/$host_dir" "$out/bin/$host_dir"
     for f in "$out/bin/$host_dir"/*; do
@@ -66,7 +77,9 @@ stdenv.mkDerivation (finalAttrs: {
   '';
 
   postInstall = ''
-    host_dir=${if stdenv.hostPlatform.isAarch64 then "aarch64-oe-linux-gcc11.2" else "x86_64-linux-clang"}
+    host_dir=${
+      if stdenv.hostPlatform.isAarch64 then "aarch64-oe-linux-gcc11.2" else "x86_64-linux-clang"
+    }
     # Leave qnn-onnx-converter as Python source for the runtime wrapper,
     # which supplies the interpreter and its Python package environment.
     for name in qairt-converter qnn-pytorch-converter qnn-tensorflow-converter qnn-tflite-converter; do

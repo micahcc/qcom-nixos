@@ -8,7 +8,11 @@
 # Uses fetchzip so the hash is over the unpacked tree rather than the zip
 # bytes — Qualcomm occasionally repacks the archive (zip metadata
 # timestamps change) and a fetchurl hash would break.
-{ stdenv, lib, fetchzip }:
+{
+  stdenv,
+  lib,
+  fetchzip,
+}:
 
 stdenv.mkDerivation {
   pname = "qai-hub-beit-w8a16";
@@ -30,7 +34,7 @@ stdenv.mkDerivation {
   meta = with lib; {
     description = "BEiT ImageNet classifier as QNN DLC (w8a16) for Hexagon HTP v73";
     homepage = "https://aihub.qualcomm.com/models/beit";
-    license = licenses.unfree;  # Qualcomm AI Hub model license
+    license = licenses.unfree; # Qualcomm AI Hub model license
     platforms = platforms.all;
   };
 }

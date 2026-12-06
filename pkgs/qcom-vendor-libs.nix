@@ -1,7 +1,15 @@
 # Qualcomm vendor userspace libraries extracted from the Ubuntu PPA.
 # These are binary blobs needed at runtime for Adreno OpenCL and Hexagon FastRPC.
 # Source: ppa:ubuntu-qcom-iot/qcom-ppa (noble/arm64)
-{ lib, stdenv, fetchurl, autoPatchelfHook, glib, zlib, zstd }:
+{
+  lib,
+  stdenv,
+  fetchurl,
+  autoPatchelfHook,
+  glib,
+  zlib,
+  zstd,
+}:
 
 let
   ppaBase = "https://ppa.launchpadcontent.net/ubuntu-qcom-iot/qcom-ppa/ubuntu/pool/main/q";
@@ -31,8 +39,15 @@ stdenv.mkDerivation {
 
   dontUnpack = true;
 
-  nativeBuildInputs = [ autoPatchelfHook zstd ];
-  buildInputs = [ stdenv.cc.cc.lib glib zlib ];
+  nativeBuildInputs = [
+    autoPatchelfHook
+    zstd
+  ];
+  buildInputs = [
+    stdenv.cc.cc.lib
+    glib
+    zlib
+  ];
 
   # Some libs reference other Qualcomm libs we bundle together
   autoPatchelfIgnoreMissingDeps = [

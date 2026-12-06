@@ -2,7 +2,14 @@
 # Provides hexagon-clang cross-compiler, QURT RTOS libs, and FastRPC headers
 # for building DSP skel libraries that run on Hexagon HTP.
 # x86_64 only — runs on the build host during cross-compilation.
-{ lib, stdenv, fetchurl, autoPatchelfHook, zlib, gmp }:
+{
+  lib,
+  stdenv,
+  fetchurl,
+  autoPatchelfHook,
+  zlib,
+  gmp,
+}:
 
 stdenv.mkDerivation {
   pname = "hexagon-sdk";
@@ -14,7 +21,11 @@ stdenv.mkDerivation {
   };
 
   nativeBuildInputs = [ autoPatchelfHook ];
-  buildInputs = [ stdenv.cc.cc.lib zlib gmp ];
+  buildInputs = [
+    stdenv.cc.cc.lib
+    zlib
+    gmp
+  ];
 
   sourceRoot = "6.7.0.0";
 

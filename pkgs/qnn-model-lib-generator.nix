@@ -1,5 +1,17 @@
 # Host-side QAIRT model library generator; the model converter is separate.
-{ lib, stdenvNoCC, fetchurl, unzip, makeWrapper, python3, gnumake, clang, binutils, coreutils, gnutar }:
+{
+  lib,
+  stdenvNoCC,
+  fetchurl,
+  unzip,
+  makeWrapper,
+  python3,
+  gnumake,
+  clang,
+  binutils,
+  coreutils,
+  gnutar,
+}:
 stdenvNoCC.mkDerivation rec {
   pname = "qnn-model-lib-generator";
   version = "2.45.0.260326";
@@ -7,7 +19,10 @@ stdenvNoCC.mkDerivation rec {
     url = "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/${version}/v${version}.zip";
     hash = "sha256-/6al1usL4oRt4vpPvrE4nvkaG5LviUzc04ytZu18yrc=";
   };
-  nativeBuildInputs = [ unzip makeWrapper ];
+  nativeBuildInputs = [
+    unzip
+    makeWrapper
+  ];
   dontUnpack = true;
   installPhase = ''
     runHook preInstall
@@ -18,7 +33,16 @@ stdenvNoCC.mkDerivation rec {
     patchShebangs $out/sdk/bin/x86_64-linux-clang/qnn-model-lib-generator
     makeWrapper $out/sdk/bin/x86_64-linux-clang/qnn-model-lib-generator $out/bin/qnn-model-lib-generator \
       --set QNN_SDK_ROOT $out/sdk \
-      --prefix PATH : ${lib.makeBinPath [ python3 gnumake clang binutils coreutils gnutar ]}
+      --prefix PATH : ${
+        lib.makeBinPath [
+          python3
+          gnumake
+          clang
+          binutils
+          coreutils
+          gnutar
+        ]
+      }
     runHook postInstall
   '';
   meta = {

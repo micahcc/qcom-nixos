@@ -114,10 +114,58 @@ environment.systemPackages = [
 ];
 ```
 
+## Install onto NVMe with the UFS installer
+
+[`flake.nix`](flake.nix) includes two separate example configurations for
+an IQ-9075 EVK with working boot firmware:
+
+- `nixosConfigurations.iq-9075-evk-nvme` is the installed system. Its root
+  and Nix store live on NVMe; it uses the UFS EFI System Partition (ESP)
+  for GRUB, the kernel, and the initrd.
+- `nixosConfigurations.iq-9075-evk-installer` uses `nixosModules.ufsInstaller`
+  to build a flashable UFS system with a 2 GiB ESP. It bundles the NVMe
+  closure as an offline install payload, not as the running UFS system.
+
+Before building, replace `externalStorage.rootDevice` in the NVMe example
+with the stable `/dev/disk/by-id/nvme-…-part1` for your drive. Both examples
+use `root` / `qcom` for serial-console login and leave SSH disabled. Replace
+those example credentials before deployment.
+
+From an x86_64 host with an aarch64 builder, build the installer and flash
+it with `flash-os`:
+
+```sh
+nix build .#nixosConfigurations.iq-9075-evk-installer.config.system.build.flashScript
+sudo ./result/bin/flash-iq-9075-evk-installer flash-os  # board in EDL; overwrites the UFS OS disk
+```
+
+Boot from UFS, log in, and run `install-nvme` as root. It installs from the
+preloaded closure without a checkout, a build on the board, or network
+access. For a blank NVMe, it asks before creating GPT and ext4. It won't
+repartition a disk with existing partitions or signatures, but can install
+onto an existing, empty ext4 root partition.
+
+After rebooting, use `findmnt /` and `findmnt /boot` to verify that `/` is
+on NVMe and `/boot` is on UFS. GRUB also offers **UFS recovery**.
+
+For your own flake, use `qcom-nixos.nixosModules.ufsInstaller` for the UFS
+configuration and point its `diskImage.nvmeInstaller` at the NVMe
+configuration's `config.system.build.flashScript`. Configure your own login;
+the installer module does not enable SSH or set a password by default.
+
+To refresh the installer on an already running UFS system without reflashing,
+build `config.system.build.installNvme` from the **UFS configuration** and
+use `nix copy` to send it to the board. Run its `bin/install-nvme` by absolute
+store path with no arguments. This package carries the same installer and
+NVMe payload that a new UFS image would preload. The receiving Nix store
+must trust the signatures on paths it imports.
+
 ## Deploy (flash)
 
 The deploy modules build a firmware bundle, disk image, and flash script for
-the IQ-9075 EVK. All are opt-in:
+the IQ-9075 EVK. The commands below assume the default UFS layout. For the
+NVMe workflow, see [Install onto NVMe with the UFS installer](#install-onto-nvme-with-the-ufs-installer).
+All are opt-in:
 
 ```nix
 hardware.qualcomm.iq-9075-evk.firmware.enable = true;
@@ -134,8 +182,28 @@ Options:
 | `firmware.dtbBin`         | Canonical dtb.bin               | Device tree partition image      |
 | `diskImage.sectorSize`    | 4096                            | GPT sector size (must match UFS) |
 | `diskImage.espSizeMB`     | 512                             | EFI System Partition size        |
+| `diskImage.swapSizeMB`    | 0                               | Optional UFS swap size in MiB    |
 | `diskImage.rootMinSizeMB` | 2048                            | Minimum root partition size      |
+| `diskImage.nvmeInstaller` | `null`                          | Prebuilt NVMe installer closure for offline installation |
+
 | `flashScript.scriptName`  | `flash-<hostname>`              | Name of the flash script         |
+
+For a UFS recovery system alongside NVMe, an example UFS layout is:
+
+```nix
+hardware.qualcomm.iq-9075-evk.diskImage = {
+  enable = true;
+  espSizeMB = 2048;
+  swapSizeMB = 36864;
+};
+```
+
+This lays out EFI, `ufs-swap`, and UFS root (last, so it can grow normally).
+With swap enabled, `diskImage` is an Android **sparse** image for `qdl`,
+not a raw image to `dd`. QDL writes the swap header but skips the unused
+swap area. The NVMe config can reuse `/dev/disk/by-partlabel/efi` for the
+ESP and `/dev/disk/by-partlabel/ufs-swap` in `swapDevices`. Use labels only
+if they are unique on the machine; filesystem UUIDs work as well.
 
 Build and flash (using the bundled `iq-9075-evk` example):
 

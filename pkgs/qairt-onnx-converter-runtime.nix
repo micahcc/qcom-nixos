@@ -1,24 +1,32 @@
-{ lib, stdenvNoCC, makeWrapper, qairtSdk, python312 }:
+{
+  lib,
+  stdenvNoCC,
+  makeWrapper,
+  qairtSdk,
+  python312,
+}:
 
 let
-  pythonEnv = python312.withPackages (p: with p; [
-    numpy
-    onnx
-    pyyaml
-    packaging
-    protobuf
-    scipy
-    sympy
-    mako
-    jinja2
-    tqdm
-    networkx
-    jsonschema
-    requests
-    rich
-    pandas
-    setuptools
-  ]);
+  pythonEnv = python312.withPackages (
+    p: with p; [
+      numpy
+      onnx
+      pyyaml
+      packaging
+      protobuf
+      scipy
+      sympy
+      mako
+      jinja2
+      tqdm
+      networkx
+      jsonschema
+      requests
+      rich
+      pandas
+      setuptools
+    ]
+  );
   pythonCompat = builtins.toFile "qairt-python-compat-sitecustomize.py" ''
     # QAIRT converter sources still import distutils on Python 3.12.
     import sys

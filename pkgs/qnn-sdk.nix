@@ -1,13 +1,14 @@
 # QNN host runtime/tools from Ubuntu's qcom-ppa, pinned to the same QAIRT
 # release as qairt-dsp-binaries.nix.  Keep the v73 stub and DSP skeleton in
 # lockstep; mixing releases fails during FastRPC session open.
-{ lib
-, stdenv
-, fetchurl
-, autoPatchelfHook
-, dpkg
-, systemd
-, qcomVendorLibs
+{
+  lib,
+  stdenv,
+  fetchurl,
+  autoPatchelfHook,
+  dpkg,
+  systemd,
+  qcomVendorLibs,
 }:
 
 let
@@ -33,8 +34,15 @@ stdenv.mkDerivation {
   inherit version;
   dontUnpack = true;
 
-  nativeBuildInputs = [ dpkg autoPatchelfHook ];
-  buildInputs = [ stdenv.cc.cc.lib systemd qcomVendorLibs ];
+  nativeBuildInputs = [
+    dpkg
+    autoPatchelfHook
+  ];
+  buildInputs = [
+    stdenv.cc.cc.lib
+    systemd
+    qcomVendorLibs
+  ];
   autoPatchelfIgnoreMissingDeps = [ "libcdsprpc.so" ];
 
   installPhase = ''

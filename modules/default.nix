@@ -4,7 +4,12 @@
 # and per-device modules (devices/iq-9075-evk.nix). Setting
 # `hardware.qualcomm.device` is the typical entry point — it pulls in the
 # right SoC + board defaults.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 {
   imports = [
     ./qrtr.nix
@@ -44,9 +49,11 @@
 
     firmwarePath = lib.mkOption {
       type = lib.types.str;
-      default = if config.hardware.qualcomm.platform != null
-                then "qcom/${config.hardware.qualcomm.platform}"
-                else "";
+      default =
+        if config.hardware.qualcomm.platform != null then
+          "qcom/${config.hardware.qualcomm.platform}"
+        else
+          "";
       description = ''
         Subdirectory under `/lib/firmware` where DSP firmware lives
         (e.g. "qcom/sa8775p"). Used by pd-mapper for `.jsn` lookup.
