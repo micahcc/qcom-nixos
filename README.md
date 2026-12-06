@@ -139,7 +139,7 @@ nixosConfigurations.my-evk-ufs = nixpkgs.lib.nixosSystem {
       };
       users.users.root.openssh.authorizedKeys.keys = [ "REPLACE_WITH_YOUR_SSH_PUBLIC_KEY" ];
       hardware.qualcomm.iq-9075-evk.diskImage = {
-        nvmeInstallTarget = "github:my-org/board-configs#my-evk-nvme";
+        nvmeInstaller = self.nixosConfigurations.my-evk-nvme.config.system.build.flashScript;
         # Optional: swap available to the installed NVMe system.
         swapSizeMB = 36864;
       };
@@ -153,7 +153,8 @@ In `my-evk-nvme`, enable `externalStorage` and `flashScript`, leave
 set `externalStorage.rootDevice` to the stable
 `/dev/disk/by-id/nvme-…-part1` for the target disk. If you reserved swap in
 the UFS image, you can add `/dev/disk/by-partlabel/ufs-swap` to `swapDevices`.
-Use a trusted, preferably revision-pinned flake reachable from the board.
+The UFS and NVMe configurations are built separately; `nvmeInstaller`
+adds the prebuilt NVMe closure to the UFS image as an install payload.
 
 From the x86_64 host, build and flash the UFS profile with `flash-os`:
 
@@ -162,13 +163,11 @@ nix build .#nixosConfigurations.my-evk-ufs.config.system.build.flashScript
 sudo ./result/bin/flash-my-evk-ufs flash-os  # board in EDL; overwrites the UFS OS disk
 ```
 
-Boot from UFS, log in, and run `sudo install-nvme --prepare`. It builds the
-separate NVMe closure and asks before creating GPT and ext4 on the specified
-disk. It refuses disks that already have partitions or signatures. If the
-NVMe root is already formatted and empty, use `sudo install-nvme` instead.
-You can pass a different flake target explicitly. The UFS image includes
-only the target reference, so the board needs access to that flake and to
-its build dependencies or cache; this is not an offline bundle.
+Boot from UFS, log in, and run `sudo install-nvme --prepare`. It installs
+from the preloaded closure without a checkout, a build on the board, or
+network access. It asks before creating GPT and ext4 and refuses disks
+that already have partitions or signatures. If the NVMe root is already
+formatted and empty, use `sudo install-nvme` instead.
 
 After rebooting, use `findmnt /` and `findmnt /boot` to verify that `/` is
 on NVMe and `/boot` is on UFS. GRUB also offers **UFS recovery**.
@@ -197,7 +196,8 @@ Options:
 | `diskImage.espSizeMB`     | 512                             | EFI System Partition size        |
 | `diskImage.swapSizeMB`    | 0                               | Optional UFS swap size in MiB    |
 | `diskImage.rootMinSizeMB` | 2048                            | Minimum root partition size      |
-| `diskImage.nvmeInstallTarget` | `null`                       | Default flake target for `install-nvme` |
+| `diskImage.nvmeInstaller` | `null`                          | Prebuilt NVMe installer closure for offline installation |
+| `diskImage.nvmeInstallTarget` | `null`                       | Optional flake target if no closure is preloaded |
 | `flashScript.scriptName`  | `flash-<hostname>`              | Name of the flash script         |
 
 For a UFS recovery system alongside NVMe, an example UFS layout is:

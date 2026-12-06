@@ -11,6 +11,12 @@ pkgs.writeShellScriptBin "install-nvme" ''
     echo "Usage: sudo install-nvme [--prepare] [<flake>#<nixos-configuration>] [nix flake options]"
     echo "--prepare creates and formats partition 1 on the target's blank NVMe, after confirmation."
     echo "Without --prepare the target root must already be formatted and empty."
+    echo "With no flake argument, use the NVMe payload or target configured on this UFS image."
+  }
+  pick_installer() {
+    local programs=("$1"/bin/*)
+    [[ ''${#programs[@]} == 1 && -x "''${programs[0]}" ]] || die "Expected one installer in $1."
+    printf '%s\n' "''${programs[0]}"
   }
 
   prepare=0
@@ -18,27 +24,42 @@ pkgs.writeShellScriptBin "install-nvme" ''
     prepare=1
     shift
   fi
+  ref=""
   case "''${1:-}" in
     -h|--help) usage; exit 0 ;;
-    ""|--*) ref=${lib.escapeShellArg (if cfg.nvmeInstallTarget == null then "" else cfg.nvmeInstallTarget)} ;;
+    ""|--*) ;;
     *) ref="$1"; shift ;;
   esac
-  if [[ "$ref" != ?*#?* ]]; then
-    usage >&2
-    die "Supply a target configuration or set diskImage.nvmeInstallTarget when building UFS."
-  fi
   (( EUID == 0 )) || die "Run as root on the board."
-  flake="''${ref%#*}"
-  host="''${ref##*#}"
-  [[ "$host" =~ ^[a-zA-Z0-9_-]+$ ]] || die "Invalid configuration name."
-  target="$flake#nixosConfigurations.$host.config"
   nix=(${config.nix.package}/bin/nix --extra-experimental-features 'nix-command flakes')
 
-  layout=$("''${nix[@]}" eval --json "$@" --apply 'c: {
-    external = c.hardware.qualcomm.iq-9075-evk.externalStorage.enable;
-    root = c.fileSystems."/".device;
-    esp = c.fileSystems."/boot".device;
-  }' -- "$target")
+  preloaded=/nix/var/nix/gcroots/ufs-nvme-installer
+  installer=""
+  if [[ -z "$ref" && -L "$preloaded" ]]; then
+    (( $# == 0 )) || die "Nix flake options require an explicit flake target when an installer is preloaded."
+    payload=$(realpath -e "$preloaded")
+    "''${nix[@]}" path-info --recursive -- "$payload" >/dev/null || die "Preloaded NVMe closure is not registered."
+    installer=$(pick_installer "$payload")
+    layout=$("$installer" --print-layout)
+    ref="preloaded payload $payload"
+  else
+    if [[ -z "$ref" ]]; then
+      ref=${lib.escapeShellArg (if cfg.nvmeInstallTarget == null then "" else cfg.nvmeInstallTarget)}
+    fi
+    if [[ "$ref" != ?*#?* ]]; then
+      usage >&2
+      die "Supply a target configuration or preload diskImage.nvmeInstaller when building UFS."
+    fi
+    flake="''${ref%#*}"
+    host="''${ref##*#}"
+    [[ "$host" =~ ^[a-zA-Z0-9_-]+$ ]] || die "Invalid configuration name."
+    target="$flake#nixosConfigurations.$host.config"
+    layout=$("''${nix[@]}" eval --json "$@" --apply 'c: {
+      external = c.hardware.qualcomm.iq-9075-evk.externalStorage.enable;
+      root = c.fileSystems."/".device;
+      esp = c.fileSystems."/boot".device;
+    }' -- "$target")
+  fi
   [[ $(jq -r .external <<< "$layout") == true ]] || die "Target must enable externalStorage."
   root=$(jq -er .root <<< "$layout")
   esp=$(jq -er .esp <<< "$layout")
@@ -62,12 +83,13 @@ pkgs.writeShellScriptBin "install-nvme" ''
     [[ -b "$root" ]] || die "Root partition $root is missing. Prepare it first, or use --prepare."
   fi
 
-  # Keep the independently built deploy closure alive while installing it.
-  tmp=$(mktemp -d)
-  trap 'rm -rf -- "$tmp"' EXIT
-  "''${nix[@]}" build --out-link "$tmp/installer" "$@" -- "$target.system.build.flashScript"
-  installers=("$tmp/installer/bin/"*)
-  [[ ''${#installers[@]} == 1 && -x "''${installers[0]}" ]] || die "Expected one installer."
+  if [[ -z "$installer" ]]; then
+    # Keep an explicitly built deploy closure alive while installing it.
+    tmp=$(mktemp -d)
+    trap 'rm -rf -- "$tmp"' EXIT
+    "''${nix[@]}" build --out-link "$tmp/installer" "$@" -- "$target.system.build.flashScript"
+    installer=$(pick_installer "$tmp/installer")
+  fi
 
   if (( prepare )); then
     lsblk -dn -o PATH,SIZE,MODEL,SERIAL -- "$disk"
@@ -81,5 +103,5 @@ pkgs.writeShellScriptBin "install-nvme" ''
     mkfs.ext4 -L nixos-external -- "$root"
   fi
 
-  "''${installers[0]}" flash
+  "$installer" flash
 ''

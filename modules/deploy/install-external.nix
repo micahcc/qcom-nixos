@@ -1,5 +1,12 @@
 # The external-storage variant of the flash script runs on the booted board.
 { config, lib, pkgs, scriptName }:
+let
+  layout = builtins.toJSON {
+    external = true;
+    root = config.fileSystems."/".device;
+    esp = config.fileSystems."/boot".device;
+  };
+in
 pkgs.writeShellScriptBin scriptName ''
   set -euo pipefail
   export PATH=${lib.makeBinPath (with pkgs; [ coreutils findutils gnugrep util-linux ])}
@@ -14,6 +21,7 @@ pkgs.writeShellScriptBin scriptName ''
 
   case "''${1:-}" in
     flash|flash-os) [[ "$#" == 1 ]] || die "Unexpected arguments." ;;
+    --print-layout) printf '%s\n' ${lib.escapeShellArg layout}; exit 0 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 1 ;;
   esac

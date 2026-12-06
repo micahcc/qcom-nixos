@@ -12,13 +12,18 @@ let
   cfg = config.hardware.qualcomm.iq-9075-evk.diskImage;
   hostname = config.networking.hostName;
   hasSwap = cfg.swapSizeMB > 0;
+  hasNvmeInstaller = cfg.nvmeInstaller != null;
 
   installNvme = import ./install-nvme-command.nix { inherit config lib pkgs; };
 
   rootfsImage = pkgs.callPackage (
     { runCommand, dosfstools, e2fsprogs, util-linux, mtools, coreutils, python3, fakeroot, closureInfo }:
     let
-      closure = closureInfo { rootPaths = [ config.system.build.toplevel ]; };
+      closure = closureInfo {
+        # The payload shares store paths with UFS but isn't a dependency of
+        # the UFS system itself. The final image carries both closures.
+        rootPaths = [ config.system.build.toplevel ] ++ lib.optional hasNvmeInstaller cfg.nvmeInstaller;
+      };
     in
     runCommand "${hostname}-disk-image" {
       nativeBuildInputs = [ dosfstools e2fsprogs util-linux mtools coreutils python3 fakeroot ];
@@ -45,6 +50,9 @@ let
 
       # Set up system profile
       ln -s ${config.system.build.toplevel} rootfs/nix/var/nix/profiles/system
+      ${lib.optionalString hasNvmeInstaller ''
+        ln -s ${cfg.nvmeInstaller} rootfs/nix/var/nix/gcroots/ufs-nvme-installer
+      ''}
 
       # Create init symlink
       ln -s ${config.system.build.toplevel}/init rootfs/sbin/init
@@ -153,14 +161,24 @@ in
       description = "Size of the EFI System Partition in megabytes.";
     };
 
+    nvmeInstaller = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      description = ''
+        An external-storage configuration's system.build.flashScript. Its
+        closure is preloaded as a separate payload on the UFS image so
+        install-nvme can install it without evaluating or building a flake.
+      '';
+    };
+
     nvmeInstallTarget = lib.mkOption {
       type = lib.types.nullOr lib.types.nonEmptyStr;
       default = null;
       example = "github:my-org/board-configs#my-evk-nvme";
       description = ''
-        Default flake reference for install-nvme. It must be reachable from the
-        running UFS system. Only the reference, not the target closure, is
-        included in the image. An explicit command-line target takes precedence.
+        Default flake reference for install-nvme if no nvmeInstaller is
+        preloaded. It must be reachable from the running UFS system. An
+        explicit command-line target takes precedence over either default.
       '';
     };
 
