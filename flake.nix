@@ -5,6 +5,7 @@
   inputs.treefmt-nix = {
     url = "github:numtide/treefmt-nix";
     inputs.nixpkgs.follows = "nixpkgs";
+    flake = false;
   };
 
   outputs =
