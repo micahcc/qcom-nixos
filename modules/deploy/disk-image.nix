@@ -13,31 +13,7 @@ let
   hostname = config.networking.hostName;
   hasSwap = cfg.swapSizeMB > 0;
 
-  installNvme = pkgs.writeShellScriptBin "install-nvme" ''
-    set -euo pipefail
-    if [[ $# == 0 || "$1" != ?*#?* ]]; then
-      echo "Usage: sudo install-nvme <flake>#<nixos-configuration> [nix flake options]" >&2
-      exit 1
-    fi
-    if (( EUID != 0 )); then
-      echo "Run as root on the board." >&2
-      exit 1
-    fi
-    flake="''${1%#*}"
-    host="''${1##*#}"
-    shift
-    [[ "$host" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid configuration name." >&2; exit 1; }
-    target="$flake#nixosConfigurations.$host.config"
-    nix=(${config.nix.package}/bin/nix --extra-experimental-features 'nix-command flakes')
-    external=$("''${nix[@]}" eval --json "$@" -- "$target.hardware.qualcomm.iq-9075-evk.externalStorage.enable")
-    [[ "$external" == true ]] || { echo "Target must enable externalStorage." >&2; exit 1; }
-    tmp=$(mktemp -d)
-    trap 'rm -rf -- "$tmp"' EXIT
-    "''${nix[@]}" build --out-link "$tmp/installer" "$@" -- "$target.system.build.flashScript"
-    installers=("$tmp/installer/bin/"*)
-    [[ ''${#installers[@]} == 1 && -x "''${installers[0]}" ]] || { echo "Expected one installer." >&2; exit 1; }
-    "''${installers[0]}" flash
-  '';
+  installNvme = import ./install-nvme-command.nix { inherit config lib pkgs; };
 
   rootfsImage = pkgs.callPackage (
     { runCommand, dosfstools, e2fsprogs, util-linux, mtools, coreutils, python3, fakeroot, closureInfo }:
@@ -175,6 +151,17 @@ in
       type = lib.types.int;
       default = 512;
       description = "Size of the EFI System Partition in megabytes.";
+    };
+
+    nvmeInstallTarget = lib.mkOption {
+      type = lib.types.nullOr lib.types.nonEmptyStr;
+      default = null;
+      example = "github:my-org/board-configs#my-evk-nvme";
+      description = ''
+        Default flake reference for install-nvme. It must be reachable from the
+        running UFS system. Only the reference, not the target closure, is
+        included in the image. An explicit command-line target takes precedence.
+      '';
     };
 
     swapSizeMB = lib.mkOption {

@@ -38,6 +38,10 @@
         iq-9075-evk = ./modules/devices/iq-9075-evk.nix;
         iq-9075-evk-base = ./modules/devices/iq-9075-evk-base.nix;
         deploy = ./modules/deploy;
+        ufsInstaller = {
+          imports = [ ./modules/profiles/ufs-installer.nix ];
+          nixpkgs.overlays = [ self.overlays.default ];
+        };
       };
 
       packages = forAllSystems (system:

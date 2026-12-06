@@ -114,123 +114,70 @@ environment.systemPackages = [
 ];
 ```
 
-## Fresh install onto NVMe or another non-UFS drive
+## Install onto NVMe with the UFS installer
 
-Enable `hardware.qualcomm.iq-9075-evk.externalStorage` in the **target**
-NixOS configuration. The generated `flash-<hostname>` script then uses
-`nixos-install` on the running **aarch64 NixOS** board instead of running
-QDL from an x86_64 host. This installs a fresh system, not a copy of the
-running root. It does not provision Qualcomm boot firmware: start with a
-board that already boots.
-
-For an IQ-9075 EVK already booting from UFS, keep the existing UFS EFI
-System Partition (ESP) for GRUB, the kernel, and initrd. The OS and Nix store
-will live on the new drive; the firmware does not need to see that drive.
-Only use an ESP on the new drive if you have verified that the board's
-firmware can boot from it. In that case, create a GPT EFI System Partition
-and format it FAT32 in addition to creating the ext4 root partition.
-
-### 1. Prepare the target
-
-Identify the target by model, serial number, and `/dev/disk/by-id/` path.
-The following example **erases the selected NVMe drive** and uses all of it
-for root. Do not use these partitioning or formatting commands on the UFS
-ESP. Confirm the target has no mounted partitions and back up anything you
-need to keep before proceeding.
-
-```sh
-lsblk -o PATH,SIZE,MODEL,SERIAL,FSTYPE,UUID,MOUNTPOINTS
-findmnt /boot
-
-disk=/dev/disk/by-id/nvme-REPLACE_WITH_YOUR_DRIVE_ID
-sudo wipefs --no-act "$disk"
-# Continue only after verifying the selected drive can be erased.
-printf 'label: gpt\n\ntype=L\n' | sudo sfdisk "$disk"
-sudo udevadm settle
-root="${disk}-part1"
-sudo mkfs.ext4 -L nixos-external "$root"
-
-# Use the UUID of the existing UFS ESP shown by lsblk, or of your new ESP.
-esp=/dev/disk/by-uuid/REPLACE_WITH_ESP_UUID
-sudo blkid "$root" "$esp"
-```
-
-### 2. Configure the new system
-
-In your board's NixOS flake (see [Usage](#usage)), edit the configuration
-that selects `hardware.qualcomm.device = "iq-9075-evk"`. Use the **filesystem
-UUIDs** (`UUID`, not `PARTUUID`) reported above. If starting from the bundled
-example, change its existing deploy settings rather than adding duplicate
-assignments, and replace its sample password and SSH settings.
+Use `qcom-nixos.nixosModules.ufsInstaller` in a **separate** NixOS
+configuration on an IQ-9075 EVK with working boot firmware. The profile
+enables DHCP and builds a flashable UFS system with a 2 GiB EFI System
+Partition (ESP). After installation, GRUB, the kernel, and the initrd stay
+on the UFS ESP; the main OS and Nix store live on NVMe. Configure your own
+login: the profile does not ship a password or enable SSH by default.
 
 ```nix
-hardware.qualcomm.iq-9075-evk = {
-  diskImage.enable = false;
-  flashScript.enable = true;
-
-  externalStorage = {
-    enable = true;
-    rootDevice = "/dev/disk/by-uuid/REPLACE_WITH_EXT4_UUID";
-    espDevice = "/dev/disk/by-uuid/REPLACE_WITH_ESP_UUID";
-    # Defaults to [ "nvme" ]. For a different drive, specify its early
-    # storage drivers, e.g. [ "usb_storage" "uas" ] for USB mass storage.
-    # initrdKernelModules = [ "nvme" ];
-  };
+nixosConfigurations.my-evk-ufs = nixpkgs.lib.nixosSystem {
+  modules = [
+    qcom-nixos.nixosModules.ufsInstaller
+    {
+      networking.hostName = "my-evk-ufs";
+      system.stateVersion = "25.11";
+      services.openssh = {
+        enable = true;
+        settings = {
+          PermitRootLogin = "prohibit-password";
+          PasswordAuthentication = false;
+        };
+      };
+      users.users.root.openssh.authorizedKeys.keys = [ "REPLACE_WITH_YOUR_SSH_PUBLIC_KEY" ];
+      hardware.qualcomm.iq-9075-evk.diskImage = {
+        nvmeInstallTarget = "github:my-org/board-configs#my-evk-nvme";
+        # Optional: swap available to the installed NVMe system.
+        swapSizeMB = 36864;
+      };
+    }
+  ];
 };
-
-boot.loader.grub.configurationLimit = 2; # already set in the bundled example
 ```
 
-This config mounts ext4 at `/` and the FAT ESP at `/boot`, and disables
-first-boot partition growth. The existing UFS and USB initrd modules remain
-available alongside the selected storage drivers.
+In `my-evk-nvme`, enable `externalStorage` and `flashScript`, leave
+`diskImage` disabled, use the UFS ESP (`/dev/disk/by-partlabel/efi`), and
+set `externalStorage.rootDevice` to the stable
+`/dev/disk/by-id/nvme-…-part1` for the target disk. If you reserved swap in
+the UFS image, you can add `/dev/disk/by-partlabel/ufs-swap` to `swapDevices`.
+Use a trusted, preferably revision-pinned flake reachable from the board.
 
-### 3. Install and verify
-
-If reusing the UFS ESP, **back it up** to another filesystem first and check
-its free space. The install updates GRUB on the shared ESP and can replace
-its menu and prune boot files for the old UFS system; leaving the UFS root
-untouched is not enough to preserve a bootable fallback. Keep the ESP backup
-and a recovery environment or serial console handy. Do not format the ESP
-or delete firmware-owned files to make space.
-
-If you booted a UFS image built by this repo, it includes `install-nvme`.
-From your flake directory on the board, give it the **NVMe configuration**:
+From the x86_64 host, build and flash the UFS profile with `flash-os`:
 
 ```sh
-sudo install-nvme .#my-iq-9075
+nix build .#nixosConfigurations.my-evk-ufs.config.system.build.flashScript
+sudo ./result/bin/flash-my-evk-ufs flash-os  # board in EDL; overwrites the UFS OS disk
 ```
 
-This builds and runs the external installer for that configuration. The
-NVMe closure is separate; building or flashing the UFS image does not
-build or embed the NVMe closure. When using the shared UFS ESP from a
-current image, the new GRUB menu will also offer **UFS recovery**.
+Boot from UFS, log in, and run `sudo install-nvme --prepare`. It builds the
+separate NVMe closure and asks before creating GPT and ext4 on the specified
+disk. It refuses disks that already have partitions or signatures. If the
+NVMe root is already formatted and empty, use `sudo install-nvme` instead.
+You can pass a different flake target explicitly. The UFS image includes
+only the target reference, so the board needs access to that flake and to
+its build dependencies or cache; this is not an offline bundle.
 
-On other aarch64 NixOS systems on the board, build and run the target script
-explicitly (substitute your configuration and script names):
-
-```sh
-nix build .#nixosConfigurations.my-iq-9075.config.system.build.flashScript
-sudo ./result/bin/flash-my-iq-9075 flash
-```
-
-You can also build with an aarch64 builder and `nix copy` the script output
-and its closure to the board. The script checks and mounts the configured
-partitions, installs the exact system closure it was built with, then
-unmounts the partitions. `flash-os` does the same in external-storage mode.
-The script does not partition or format drives and refuses a mounted or
-non-empty root filesystem. For a custom layout, mount the target filesystems
-manually and run `nixos-install --root /mnt --flake .#my-iq-9075` instead.
-
-Reboot after a successful install. Check `findmnt /` and `findmnt /boot`
-separately: `/` should be on the new drive, and `/boot` should be on the ESP
-chosen above.
+After rebooting, use `findmnt /` and `findmnt /boot` to verify that `/` is
+on NVMe and `/boot` is on UFS. GRUB also offers **UFS recovery**.
 
 ## Deploy (flash)
 
 The deploy modules build a firmware bundle, disk image, and flash script for
 the IQ-9075 EVK. The commands below assume the default UFS layout. For the
-external-storage variant, see [Fresh install](#fresh-install-onto-nvme-or-another-non-ufs-drive).
+NVMe workflow, see [Install onto NVMe with the UFS installer](#install-onto-nvme-with-the-ufs-installer).
 All are opt-in:
 
 ```nix
@@ -250,6 +197,7 @@ Options:
 | `diskImage.espSizeMB`     | 512                             | EFI System Partition size        |
 | `diskImage.swapSizeMB`    | 0                               | Optional UFS swap size in MiB    |
 | `diskImage.rootMinSizeMB` | 2048                            | Minimum root partition size      |
+| `diskImage.nvmeInstallTarget` | `null`                       | Default flake target for `install-nvme` |
 | `flashScript.scriptName`  | `flash-<hostname>`              | Name of the flash script         |
 
 For a UFS recovery system alongside NVMe, an example UFS layout is:
