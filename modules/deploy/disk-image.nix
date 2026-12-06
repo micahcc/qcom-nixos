@@ -17,7 +17,7 @@ let
   installNvme = import ./install-nvme-command.nix { inherit config lib pkgs; };
 
   rootfsImage = pkgs.callPackage (
-    { runCommand, dosfstools, e2fsprogs, util-linux, mtools, coreutils, python3, fakeroot, closureInfo }:
+    { runCommand, dosfstools, e2fsprogs, util-linux, mtools, coreutils, findutils, python3, fakeroot, closureInfo }:
     let
       closure = closureInfo {
         # The payload shares store paths with UFS but isn't a dependency of
@@ -26,7 +26,7 @@ let
       };
     in
     runCommand "${hostname}-disk-image" {
-      nativeBuildInputs = [ dosfstools e2fsprogs util-linux mtools coreutils python3 fakeroot ];
+      nativeBuildInputs = [ dosfstools e2fsprogs util-linux mtools coreutils findutils python3 fakeroot ];
     } ''
       # Build root filesystem contents
       mkdir -p rootfs/nix/store
@@ -61,14 +61,17 @@ let
       touch rootfs/etc/NIXOS
       echo "${hostname}" > rootfs/etc/hostname
 
-      # Build root ext4 image (sized to closure + 512MB headroom)
-      closure_size_mb=$(( $(du -sm rootfs | cut -f1) + 512 ))
-      # Use at least rootMinSizeMB to avoid ext4 overhead issues
-      root_mb=$(( closure_size_mb > ${toString cfg.rootMinSizeMB} ? closure_size_mb : ${toString cfg.rootMinSizeMB} ))
-      echo "Root filesystem size: ''${root_mb}MB (closure + headroom)"
+      # Size the image for ext4, not the builder's filesystem. Allow one
+      # 4 KiB block of rounding per entry, then room for metadata and reserves.
+      bytes=$(du -sb --count-links rootfs | cut -f1)
+      entries=$(find rootfs -printf . | wc -c)
+      data_mib=$(( (bytes + entries * 4096 + 1048575) / 1048576 ))
+      root_mb=$(( data_mib + data_mib / 8 + 512 ))
+      if (( root_mb < ${toString cfg.rootMinSizeMB} )); then root_mb=${toString cfg.rootMinSizeMB}; fi
+      echo "Root filesystem size: ''${root_mb} MiB (closure + ext4 headroom)"
       truncate -s ''${root_mb}M rootfs.img
-      # Use fakeroot so mkfs.ext4 -d records root ownership for all files
-      fakeroot -- mkfs.ext4 -L nixos -d rootfs rootfs.img
+      # Use fakeroot so mkfs.ext4 -d records root ownership for all files.
+      fakeroot -- mkfs.ext4 -b 4096 -L nixos -d rootfs rootfs.img
 
       # Create EFI partition with GRUB
       truncate -s ${toString cfg.espSizeMB}M efi.img
