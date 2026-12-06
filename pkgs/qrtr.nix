@@ -1,7 +1,14 @@
 # QRTR - Qualcomm IPC Router userspace library and tools
 # Pinned to last commit with qrtr-ns (before it was removed in favor of in-kernel NS).
 # Ubuntu's Qualcomm kernel (6.8.0-1071-qcom) lacks CONFIG_QRTR_NS, so we need userspace qrtr-ns.
-{ lib, stdenv, fetchFromGitHub, meson, ninja, pkg-config }:
+{
+  lib,
+  stdenv,
+  fetchFromGitHub,
+  meson,
+  ninja,
+  pkg-config,
+}:
 
 stdenv.mkDerivation {
   pname = "qrtr";
@@ -14,7 +21,11 @@ stdenv.mkDerivation {
     hash = "sha256-cPd7bd+S2uVILrFF797FwumPWBOJFDI4NvtoZ9HiWKM=";
   };
 
-  nativeBuildInputs = [ meson ninja pkg-config ];
+  nativeBuildInputs = [
+    meson
+    ninja
+    pkg-config
+  ];
 
   mesonFlags = [
     "-Dqrtr-ns=enabled"

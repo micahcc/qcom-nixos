@@ -3,7 +3,12 @@
 #
 # Enable with: hardware.qualcomm.iq-9075-evk.flashScript.enable = true;
 # Exposes:     config.system.build.flashScript
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm.iq-9075-evk.flashScript;
   external = config.hardware.qualcomm.iq-9075-evk.externalStorage.enable or false;
@@ -82,21 +87,26 @@ let
 
     generate_rawprogram0() {
       local img_sectors sparse=false
-      ${if config.hardware.qualcomm.iq-9075-evk.diskImage.swapSizeMB > 0 then ''
-        local magic block_size
-        # Android sparse header: magic at offset 0, block size and total blocks at 12.
-        magic=$(od -An -tx4 -j0 -N4 "$DISK_IMAGE" | tr -d '[:space:]')
-        read -r block_size img_sectors < <(od -An -tu4 -j12 -N8 "$DISK_IMAGE")
-        if [[ "$magic" != ed26ff3a || "$block_size" != 4096 || "$img_sectors" == 0 ]]; then
-          echo "Expected a 4096-byte block Android sparse DISK_IMAGE." >&2
-          return 1
-        fi
-        sparse=true
-      '' else ''
-        local img_size_bytes
-        img_size_bytes=$(stat -c%s "$DISK_IMAGE")
-        img_sectors=$(( img_size_bytes / 4096 ))
-      ''}
+      ${
+        if config.hardware.qualcomm.iq-9075-evk.diskImage.swapSizeMB > 0 then
+          ''
+            local magic block_size
+            # Android sparse header: magic at offset 0, block size and total blocks at 12.
+            magic=$(od -An -tx4 -j0 -N4 "$DISK_IMAGE" | tr -d '[:space:]')
+            read -r block_size img_sectors < <(od -An -tu4 -j12 -N8 "$DISK_IMAGE")
+            if [[ "$magic" != ed26ff3a || "$block_size" != 4096 || "$img_sectors" == 0 ]]; then
+              echo "Expected a 4096-byte block Android sparse DISK_IMAGE." >&2
+              return 1
+            fi
+            sparse=true
+          ''
+        else
+          ''
+            local img_size_bytes
+            img_size_bytes=$(stat -c%s "$DISK_IMAGE")
+            img_sectors=$(( img_size_bytes / 4096 ))
+          ''
+      }
       local img_size_kb=$(( img_sectors * 4 ))
 
       cat <<XML
@@ -322,7 +332,10 @@ in
 
     system.build.flashScript =
       if external then
-        import ./install-external.nix { inherit config lib pkgs; inherit (cfg) scriptName; }
+        import ./install-external.nix {
+          inherit config lib pkgs;
+          inherit (cfg) scriptName;
+        }
       else
         flashScript;
   };

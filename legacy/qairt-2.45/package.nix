@@ -1,6 +1,18 @@
 # Host-only QAIRT ONNX converter. Use a Python 3.10 package set: QAIRT's
 # converter extensions explicitly link libpython3.10.so.1.0.
-{ lib, stdenv, fetchurl, unzip, makeWrapper, autoPatchelfHook, python310, python310Packages, llvmPackages, llvmPackages_14, zlib }:
+{
+  lib,
+  stdenv,
+  fetchurl,
+  unzip,
+  makeWrapper,
+  autoPatchelfHook,
+  python310,
+  python310Packages,
+  llvmPackages,
+  llvmPackages_14,
+  zlib,
+}:
 let
   onnxsim = python310Packages.buildPythonPackage rec {
     pname = "onnxsim";
@@ -11,11 +23,39 @@ let
       hash = "sha256-zoeDf4l1vuvcyYzAHW0T6EsQkA6ywUA1zhBmw9Zw2W0=";
     };
     nativeBuildInputs = [ autoPatchelfHook ];
-    buildInputs = [ stdenv.cc.cc.lib zlib ];
-    propagatedBuildInputs = with python310Packages; [ onnx onnxruntime rich ];
+    buildInputs = [
+      stdenv.cc.cc.lib
+      zlib
+    ];
+    propagatedBuildInputs = with python310Packages; [
+      onnx
+      onnxruntime
+      rich
+    ];
     pythonImportsCheck = [ "onnxsim" ];
   };
-  py = python310.withPackages (p: with p; [ numpy onnx onnxruntime pyyaml packaging protobuf scipy sympy mako jinja2 tqdm networkx jsonschema requests pandas ] ++ [ onnxsim ]);
+  py = python310.withPackages (
+    p:
+    with p;
+    [
+      numpy
+      onnx
+      onnxruntime
+      pyyaml
+      packaging
+      protobuf
+      scipy
+      sympy
+      mako
+      jinja2
+      tqdm
+      networkx
+      jsonschema
+      requests
+      pandas
+    ]
+    ++ [ onnxsim ]
+  );
 in
 stdenv.mkDerivation rec {
   pname = "qnn-onnx-converter";
@@ -24,12 +64,26 @@ stdenv.mkDerivation rec {
     url = "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/${version}/v${version}.zip";
     hash = "sha256-/6al1usL4oRt4vpPvrE4nvkaG5LviUzc04ytZu18yrc=";
   };
-  nativeBuildInputs = [ unzip makeWrapper autoPatchelfHook ];
-  buildInputs = [ python310 llvmPackages.libcxx llvmPackages.libunwind stdenv.cc.cc.lib zlib llvmPackages_14.libllvm ];
+  nativeBuildInputs = [
+    unzip
+    makeWrapper
+    autoPatchelfHook
+  ];
+  buildInputs = [
+    python310
+    llvmPackages.libcxx
+    llvmPackages.libunwind
+    stdenv.cc.cc.lib
+    zlib
+    llvmPackages_14.libllvm
+  ];
   dontUnpack = true;
   # Full SDK includes libraries for optional converter backends. Do not claim
   # they work until their own dependencies and architectures are tested.
-  autoPatchelfIgnoreMissingDeps = [ "libQnnHtpV73Stub.so" "libOpenCL.so" ];
+  autoPatchelfIgnoreMissingDeps = [
+    "libQnnHtpV73Stub.so"
+    "libOpenCL.so"
+  ];
   installPhase = ''
     mkdir -p $out/sdk $out/bin $out/compat
     ln -s ${llvmPackages_14.libllvm.lib}/lib/libLLVM-14.so $out/compat/libLLVM-14.so.1

@@ -1,7 +1,14 @@
 # Qualcomm FastRPC userspace daemons (cdsprpcd, adsprpcd, gdsprpcd)
 # These load the fastrpc shell onto DSPs and broker RPC requests.
 # From Ubuntu's qcom-ppa: qcom-fastrpc1 package
-{ lib, stdenv, fetchurl, dpkg, autoPatchelfHook, qcom-vendor-libs ? null }:
+{
+  lib,
+  stdenv,
+  fetchurl,
+  dpkg,
+  autoPatchelfHook,
+  qcom-vendor-libs ? null,
+}:
 
 stdenv.mkDerivation {
   pname = "qcom-fastrpc";
@@ -12,7 +19,10 @@ stdenv.mkDerivation {
     hash = "sha256-DRBFZbihxZFWT+DuPt4qX/KFF52dcVF++8qX/QDUimA=";
   };
 
-  nativeBuildInputs = [ dpkg autoPatchelfHook ];
+  nativeBuildInputs = [
+    dpkg
+    autoPatchelfHook
+  ];
   buildInputs = lib.optional (qcom-vendor-libs != null) qcom-vendor-libs;
 
   unpackPhase = ''

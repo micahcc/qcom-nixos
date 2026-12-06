@@ -6,7 +6,12 @@
 #
 # Enable with: hardware.qualcomm.iq-9075-evk.firmware.enable = true;
 # Exposes:     config.system.build.firmware
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm.iq-9075-evk.firmware;
 

@@ -19,7 +19,13 @@
 #   qcom-dsp-imagenet-test      # ~10s, runs BEiT on HTP
 #
 # See ../../README.md for the full flashing workflow.
-{ config, lib, pkgs, pkgsX86, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  pkgsX86,
+  ...
+}:
 {
   hardware.qualcomm.device = "iq-9075-evk";
 
@@ -40,14 +46,13 @@
 
   # CHANGE ME. The hash below is yescrypt for the literal string "qcom".
   # Generate a new one with: nix-shell -p mkpasswd --run 'mkpasswd -m yescrypt'
-  users.users.root.hashedPassword =
-    "$y$j9T$NKxGyvdLSfETJ4c.le.Ly0$cU2bBNePaDX/V4qRRJGJfXCHR.B62jqh4ZQIZNYRxl6";
+  users.users.root.hashedPassword = "$y$j9T$NKxGyvdLSfETJ4c.le.Ly0$cU2bBNePaDX/V4qRRJGJfXCHR.B62jqh4ZQIZNYRxl6";
 
   services.openssh = {
     enable = true;
     settings = {
-      PermitRootLogin = "yes";        # CHANGE ME after setting up keys.
-      PasswordAuthentication = true;  # CHANGE ME after setting up keys.
+      PermitRootLogin = "yes"; # CHANGE ME after setting up keys.
+      PasswordAuthentication = true; # CHANGE ME after setting up keys.
     };
   };
 

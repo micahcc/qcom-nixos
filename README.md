@@ -139,11 +139,11 @@ nix build .#nixosConfigurations.iq-9075-evk-installer.config.system.build.flashS
 sudo ./result/bin/flash-iq-9075-evk-installer flash-os  # board in EDL; overwrites the UFS OS disk
 ```
 
-Boot from UFS, log in, and run `install-nvme --prepare` as root. It installs
-from the preloaded closure without a checkout, a build on the board, or
-network access. It asks before creating GPT and ext4 and refuses disks
-that already have partitions or signatures. If the NVMe root is already
-formatted and empty, use `sudo install-nvme` instead.
+Boot from UFS, log in, and run `install-nvme` as root. It installs from the
+preloaded closure without a checkout, a build on the board, or network
+access. For a blank NVMe, it asks before creating GPT and ext4. It won't
+repartition a disk with existing partitions or signatures, but can install
+onto an existing, empty ext4 root partition.
 
 After rebooting, use `findmnt /` and `findmnt /boot` to verify that `/` is
 on NVMe and `/boot` is on UFS. GRUB also offers **UFS recovery**.
@@ -152,6 +152,13 @@ For your own flake, use `qcom-nixos.nixosModules.ufsInstaller` for the UFS
 configuration and point its `diskImage.nvmeInstaller` at the NVMe
 configuration's `config.system.build.flashScript`. Configure your own login;
 the installer module does not enable SSH or set a password by default.
+
+To refresh the installer on an already running UFS system without reflashing,
+build `config.system.build.installNvme` from the **UFS configuration** and
+use `nix copy` to send it to the board. Run its `bin/install-nvme` by absolute
+store path with no arguments. This package carries the same installer and
+NVMe payload that a new UFS image would preload. The receiving Nix store
+must trust the signatures on paths it imports.
 
 ## Deploy (flash)
 
@@ -178,7 +185,7 @@ Options:
 | `diskImage.swapSizeMB`    | 0                               | Optional UFS swap size in MiB    |
 | `diskImage.rootMinSizeMB` | 2048                            | Minimum root partition size      |
 | `diskImage.nvmeInstaller` | `null`                          | Prebuilt NVMe installer closure for offline installation |
-| `diskImage.nvmeInstallTarget` | `null`                       | Optional flake target if no closure is preloaded |
+
 | `flashScript.scriptName`  | `flash-<hostname>`              | Name of the flash script         |
 
 For a UFS recovery system alongside NVMe, an example UFS layout is:

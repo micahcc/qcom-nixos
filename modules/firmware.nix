@@ -8,7 +8,12 @@
 #     `firmware_class.path=...` so the kernel firmware loader finds DSP /
 #     SerDes / qupv3fw firmware at module probe time (~t=1.4s, before any
 #     user-space init has run).
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm.firmware;
   platformDir = config.hardware.qualcomm.firmwarePath;
@@ -16,8 +21,7 @@ let
   # Pre-merged firmware tree referenced by kernel cmdline `firmware_class.path`.
   # Real (uncompressed) files at $out/<platformDir>/<file> so the kernel finds
   # firmware at module probe time, before user-space init.
-  initrdFirmware = pkgs.runCommand "qcom-initrd-firmware"
-    { nativeBuildInputs = [ pkgs.zstd ]; } ''
+  initrdFirmware = pkgs.runCommand "qcom-initrd-firmware" { nativeBuildInputs = [ pkgs.zstd ]; } ''
     mkdir -p $out/${platformDir}
 
     if [ -d ${pkgs.linux-firmware}/lib/firmware/${platformDir} ]; then
@@ -31,17 +35,15 @@ let
     fi
 
     ${lib.optionalString (cfg.platformPackage != null) ''
-    if [ -d ${cfg.platformPackage}/lib/firmware/${platformDir} ]; then
-      for f in ${cfg.platformPackage}/lib/firmware/${platformDir}/*; do
-        name=$(basename "$f")
-        cp -f "$f" "$out/${platformDir}/$name"
-      done
-    fi
+      if [ -d ${cfg.platformPackage}/lib/firmware/${platformDir} ]; then
+        for f in ${cfg.platformPackage}/lib/firmware/${platformDir}/*; do
+          name=$(basename "$f")
+          cp -f "$f" "$out/${platformDir}/$name"
+        done
+      fi
     ''}
 
-    ${lib.concatMapStringsSep "\n"
-      (f: ''rm -f $out/${platformDir}/${f}'')
-      cfg.dropFiles}
+    ${lib.concatMapStringsSep "\n" (f: "rm -f $out/${platformDir}/${f}") cfg.dropFiles}
   '';
 in
 {
@@ -58,8 +60,11 @@ in
 
     dropFiles = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [];
-      example = [ "gpdspr.jsn" "gpdsp1r.jsn" ];
+      default = [ ];
+      example = [
+        "gpdspr.jsn"
+        "gpdsp1r.jsn"
+      ];
       description = ''
         File names (basename only, under `<firmwarePath>/`) to drop from the
         merged firmware tree. Use to suppress upstream files that confuse
@@ -86,29 +91,32 @@ in
         linux-firmware = prev.linux-firmware.overrideAttrs (old: {
           # pd-mapper reads .jsn files directly — they must stay uncompressed.
           compressFirmware = false;
-          postInstall = (old.postInstall or "") + lib.optionalString
-            (cfg.platformPackage != null) ''
-            # Remove upstream files our platformPackage also ships, matching on
-            # stem so .zst/.xz/.gz compressed variants are caught too.
-            strip_compress() { echo "''${1%.zst}" | sed 's/\.\(xz\|gz\|zst\)$//'; }
-            if [ -d $out/lib/firmware/${platformDir} ] && \
-               [ -d ${cfg.platformPackage}/lib/firmware/${platformDir} ]; then
-              for f in ${cfg.platformPackage}/lib/firmware/${platformDir}/*; do
-                stem=$(strip_compress "$(basename "$f")")
-                for victim in \
-                  $out/lib/firmware/${platformDir}/"$stem" \
-                  $out/lib/firmware/${platformDir}/"$stem".zst \
-                  $out/lib/firmware/${platformDir}/"$stem".xz \
-                  $out/lib/firmware/${platformDir}/"$stem".gz; do
-                  [ -e "$victim" ] && rm -fv "$victim"
+          postInstall =
+            (old.postInstall or "")
+            + lib.optionalString (cfg.platformPackage != null) ''
+              # Remove upstream files our platformPackage also ships, matching on
+              # stem so .zst/.xz/.gz compressed variants are caught too.
+              strip_compress() { echo "''${1%.zst}" | sed 's/\.\(xz\|gz\|zst\)$//'; }
+              if [ -d $out/lib/firmware/${platformDir} ] && \
+                 [ -d ${cfg.platformPackage}/lib/firmware/${platformDir} ]; then
+                for f in ${cfg.platformPackage}/lib/firmware/${platformDir}/*; do
+                  stem=$(strip_compress "$(basename "$f")")
+                  for victim in \
+                    $out/lib/firmware/${platformDir}/"$stem" \
+                    $out/lib/firmware/${platformDir}/"$stem".zst \
+                    $out/lib/firmware/${platformDir}/"$stem".xz \
+                    $out/lib/firmware/${platformDir}/"$stem".gz; do
+                    [ -e "$victim" ] && rm -fv "$victim"
+                  done
                 done
-              done
-            fi
-          '' + lib.concatMapStringsSep "\n"
-            (f: ''rm -fv $out/lib/firmware/${platformDir}/${f}{,.zst,.xz,.gz} 2>/dev/null || true'')
-            cfg.dropFiles + ''
-            find $out/lib/firmware -xtype l -delete
-          '';
+              fi
+            ''
+            + lib.concatMapStringsSep "\n" (
+              f: "rm -fv $out/lib/firmware/${platformDir}/${f}{,.zst,.xz,.gz} 2>/dev/null || true"
+            ) cfg.dropFiles
+            + ''
+              find $out/lib/firmware -xtype l -delete
+            '';
         });
       })
     ];

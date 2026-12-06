@@ -22,7 +22,12 @@
 # corresponding option (e.g. `services.qualcomm.llama-server.contextSize = 16384`)
 # and rebuild — llama-server's KV cache is allocated at model load and cannot
 # be resized at runtime.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.services.qualcomm.llama-server;
   llama-cpp = if cfg.package == null then pkgs.qualcomm.llama-cpp else cfg.package;
@@ -34,8 +39,7 @@ let
   # HTP skel libs to the mix, so build a merged tree just for this service.
   dspMerged = pkgs.buildEnv {
     name = "qcom-dsp-llama-server";
-    paths = config.hardware.qualcomm.fastrpc.dspPaths
-      ++ [ "${llama-cpp}/lib" ];
+    paths = config.hardware.qualcomm.fastrpc.dspPaths ++ [ "${llama-cpp}/lib" ];
   };
 in
 {
@@ -131,7 +135,18 @@ in
     };
 
     cacheType = lib.mkOption {
-      type = lib.types.nullOr (lib.types.enum [ "f32" "f16" "bf16" "q8_0" "q4_0" "q4_1" "q5_0" "q5_1" ]);
+      type = lib.types.nullOr (
+        lib.types.enum [
+          "f32"
+          "f16"
+          "bf16"
+          "q8_0"
+          "q4_0"
+          "q4_1"
+          "q5_0"
+          "q5_1"
+        ]
+      );
       default = "q8_0";
       description = ''
         KV cache quantization for both K and V (`--cache-type-k`/`--cache-type-v`).
@@ -142,8 +157,11 @@ in
 
     extraArgs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [];
-      example = [ "--mlock" "--no-mmap" ];
+      default = [ ];
+      example = [
+        "--mlock"
+        "--no-mmap"
+      ];
       description = ''
         Additional command-line arguments appended after the built-in
         `--ctx-size`/`--threads`/`--n-gpu-layers`/`--cache-type-*` flags.
@@ -165,7 +183,7 @@ in
       home = "/var/lib/llama-server";
       createHome = true;
     };
-    users.groups.llama-server = {};
+    users.groups.llama-server = { };
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
 
@@ -177,28 +195,45 @@ in
       environment = {
         LD_LIBRARY_PATH = "${pkgs.qualcomm.qcom-vendor-libs}/lib";
         ADSP_LIBRARY_PATH = "${dspMerged}";
-        DSP_LIBRARY_PATH  = "${dspMerged}";
+        DSP_LIBRARY_PATH = "${dspMerged}";
       };
 
       serviceConfig = {
         Type = "simple";
         User = "llama-server";
         Group = "llama-server";
-        SupplementaryGroups = [ "render" "video" ];
-        ExecStart = lib.escapeShellArgs ([
-          "${llama-cpp}/bin/llama-server"
-          "--host" cfg.host
-          "--port" (toString cfg.port)
-          "--model" cfg.model
-          "--ctx-size" (toString cfg.contextSize)
-          "--threads" (toString cfg.threads)
-          "--n-gpu-layers" (toString cfg.nGpuLayers)
-        ] ++ lib.optionals (cfg.cacheType != null) [
-          "--cache-type-k" cfg.cacheType
-          "--cache-type-v" cfg.cacheType
-        ] ++ lib.optionals (cfg.devices != null) [
-          "--device" (lib.concatStringsSep "," cfg.devices)
-        ] ++ cfg.extraArgs);
+        SupplementaryGroups = [
+          "render"
+          "video"
+        ];
+        ExecStart = lib.escapeShellArgs (
+          [
+            "${llama-cpp}/bin/llama-server"
+            "--host"
+            cfg.host
+            "--port"
+            (toString cfg.port)
+            "--model"
+            cfg.model
+            "--ctx-size"
+            (toString cfg.contextSize)
+            "--threads"
+            (toString cfg.threads)
+            "--n-gpu-layers"
+            (toString cfg.nGpuLayers)
+          ]
+          ++ lib.optionals (cfg.cacheType != null) [
+            "--cache-type-k"
+            cfg.cacheType
+            "--cache-type-v"
+            cfg.cacheType
+          ]
+          ++ lib.optionals (cfg.devices != null) [
+            "--device"
+            (lib.concatStringsSep "," cfg.devices)
+          ]
+          ++ cfg.extraArgs
+        );
         Restart = "on-failure";
         RestartSec = 5;
 

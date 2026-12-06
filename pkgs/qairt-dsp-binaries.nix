@@ -1,6 +1,11 @@
 # QNN AI Runtime DSP binaries (skel libraries for HTP inference on CDSP)
 # From Ubuntu's qcom-ppa qairt-sdk source package
-{ lib, stdenv, fetchurl, dpkg }:
+{
+  lib,
+  stdenv,
+  fetchurl,
+  dpkg,
+}:
 
 stdenv.mkDerivation {
   pname = "qairt-dsp-binaries";

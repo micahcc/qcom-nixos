@@ -2,18 +2,19 @@
 # Cross-compiled from x86_64 to aarch64 so Hexagon SDK tools run natively on build host.
 # - Hexagon: x86_64 SDK cross-compiles DSP skel libs loaded via FastRPC at runtime.
 # - OpenCL: Adreno-optimized kernels, links against Qualcomm's libOpenCL.so at runtime.
-{ lib
-, stdenv
-, buildPackages
-, fetchFromGitHub
-, cmake
-, nodejs
-, curl
-, python3
-, opencl-headers
-, ocl-icd
-, openssl
-, hexagon-sdk
+{
+  lib,
+  stdenv,
+  buildPackages,
+  fetchFromGitHub,
+  cmake,
+  nodejs,
+  curl,
+  python3,
+  opencl-headers,
+  ocl-icd,
+  openssl,
+  hexagon-sdk,
 }:
 
 let
@@ -36,8 +37,18 @@ stdenv.mkDerivation {
   # Enable with GGML_HEXAGON_HOST_STREAMING=1 after validation.
   patches = [ ./patches/llama-hexagon-host-streaming.patch ];
 
-  nativeBuildInputs = [ cmake python3 nodejs hexagon-sdk ];
-  buildInputs = [ curl opencl-headers ocl-icd openssl ];
+  nativeBuildInputs = [
+    cmake
+    python3
+    nodejs
+    hexagon-sdk
+  ];
+  buildInputs = [
+    curl
+    opencl-headers
+    ocl-icd
+    openssl
+  ];
 
   cmakeFlags = [
     "-DLLAMA_BUILD_SERVER=ON"

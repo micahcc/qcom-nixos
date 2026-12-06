@@ -5,7 +5,12 @@
 # service, QNN environment variables, allowUnfree for Qualcomm packages.
 #
 # Automatically activated when hardware.qualcomm.device = "iq-9075-evk".
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.hardware.qualcomm;
   storage = cfg.iq-9075-evk.externalStorage;
@@ -49,14 +54,16 @@ in
 
   config = lib.mkIf (cfg.device == "iq-9075-evk") {
     # Allow unfree Qualcomm packages
-    nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [
-      "qnn-sdk"
-      "hexagon-sdk"
-      "qcom-vendor-libs"
-      "qcom-fastrpc"
-      "qairt-dsp-binaries"
-      "qai-hub-beit-w8a16"
-    ];
+    nixpkgs.config.allowUnfreePredicate =
+      pkg:
+      builtins.elem (lib.getName pkg) [
+        "qnn-sdk"
+        "hexagon-sdk"
+        "qcom-vendor-libs"
+        "qcom-fastrpc"
+        "qairt-dsp-binaries"
+        "qai-hub-beit-w8a16"
+      ];
 
     # GRUB bootloader (UEFI, no EFI vars — UFS firmware handles boot order)
     boot.loader.grub.enable = true;
@@ -104,7 +111,7 @@ in
       "console=ttyMSM0,115200n8"
       "earlycon"
       "pcie_pme=nomsi"
-      "rootwait"  # UFS PHY init is slow on cold boot; without this, initrd fails to mount root
+      "rootwait" # UFS PHY init is slow on cold boot; without this, initrd fails to mount root
     ];
 
     # Make /nix/store writable so nix-daemon can create .links and write store paths

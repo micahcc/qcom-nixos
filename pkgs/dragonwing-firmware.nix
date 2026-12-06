@@ -1,6 +1,11 @@
 # Dragonwing runtime firmware (ADSP, CDSP, WiFi, GPU, FastRPC shells)
 # From Ubuntu's qcom-ppa - provides DSP firmware and FastRPC shells for Hexagon
-{ lib, stdenv, fetchurl, dpkg }:
+{
+  lib,
+  stdenv,
+  fetchurl,
+  dpkg,
+}:
 
 stdenv.mkDerivation {
   pname = "linux-firmware-dragonwing";

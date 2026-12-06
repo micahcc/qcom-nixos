@@ -1,5 +1,10 @@
 # The external-storage variant of the flash script runs on the booted board.
-{ config, lib, pkgs, scriptName }:
+{
+  config,
+  lib,
+  pkgs,
+  scriptName,
+}:
 let
   layout = builtins.toJSON {
     external = true;
@@ -9,7 +14,18 @@ let
 in
 pkgs.writeShellScriptBin scriptName ''
   set -euo pipefail
-  export PATH=${lib.makeBinPath (with pkgs; [ coreutils findutils gnugrep util-linux ])}
+  export PATH=${
+    lib.makeBinPath (
+      with pkgs;
+      [
+        coreutils
+        findutils
+        gnugrep
+        util-linux
+        config.nix.package
+      ]
+    )
+  }
 
   usage() {
     echo "Usage: $(basename "$0") flash|flash-os"
@@ -44,6 +60,7 @@ pkgs.writeShellScriptBin scriptName ''
     die "$root_device is already mounted. Refusing to install over it."
   fi
 
+  mkdir -p /mnt
   target=$(mktemp -d /mnt/qcom-install.XXXXXX)
   root_mounted=0
   esp_mounted=0
@@ -57,9 +74,15 @@ pkgs.writeShellScriptBin scriptName ''
   # Check that root is empty without replaying the ext4 journal on inspection.
   mount -t ext4 -o ro,noload -- "$root_device" "$target"
   root_mounted=1
-  contents=$(find "$target" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)
+  contents=$(find "$target" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name boot -print -quit)
   if [[ -n "$contents" ]]; then
     die "$root_device is not empty. This command is for fresh installs only."
+  fi
+  # A failed install can leave the empty ESP mountpoint behind.
+  if [[ -e "$target/boot" || -L "$target/boot" ]]; then
+    [[ -d "$target/boot" && ! -L "$target/boot" ]] || die "Unexpected /boot on $root_device."
+    contents=$(find "$target/boot" -mindepth 1 -maxdepth 1 -print -quit)
+    [[ -z "$contents" ]] || die "/boot on $root_device is not empty."
   fi
   umount "$target"
   root_mounted=0
