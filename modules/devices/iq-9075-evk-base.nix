@@ -64,6 +64,13 @@ in
     boot.loader.grub.efiInstallAsRemovable = true;
     boot.loader.grub.device = "nodev";
     boot.loader.efi.canTouchEfiVariables = false;
+    boot.loader.grub.extraEntries = lib.mkIf storage.enable ''
+      if search --file --set=ufs_recovery /EFI/nixos-ufs/BOOTAA64.EFI; then
+        menuentry 'UFS recovery' --id nixos-ufs {
+          chainloader ($ufs_recovery)/EFI/nixos-ufs/BOOTAA64.EFI
+        }
+      fi
+    '';
 
     # Keep the flashed UFS layout as the default. Fresh installs use the
     # preformatted partitions mounted by the operator during nixos-install.

@@ -194,8 +194,20 @@ untouched is not enough to preserve a bootable fallback. Keep the ESP backup
 and a recovery environment or serial console handy. Do not format the ESP
 or delete firmware-owned files to make space.
 
-From the flake directory **on the board**, build and run the script for
-the target configuration (substitute your configuration and script names):
+If you booted a UFS image built by this repo, it includes `install-nvme`.
+From your flake directory on the board, give it the **NVMe configuration**:
+
+```sh
+sudo install-nvme .#my-iq-9075
+```
+
+This builds and runs the external installer for that configuration. The
+NVMe closure is separate; building or flashing the UFS image does not
+build or embed the NVMe closure. When using the shared UFS ESP from a
+current image, the new GRUB menu will also offer **UFS recovery**.
+
+On other aarch64 NixOS systems on the board, build and run the target script
+explicitly (substitute your configuration and script names):
 
 ```sh
 nix build .#nixosConfigurations.my-iq-9075.config.system.build.flashScript
@@ -236,8 +248,26 @@ Options:
 | `firmware.dtbBin`         | Canonical dtb.bin               | Device tree partition image      |
 | `diskImage.sectorSize`    | 4096                            | GPT sector size (must match UFS) |
 | `diskImage.espSizeMB`     | 512                             | EFI System Partition size        |
+| `diskImage.swapSizeMB`    | 0                               | Optional UFS swap size in MiB    |
 | `diskImage.rootMinSizeMB` | 2048                            | Minimum root partition size      |
 | `flashScript.scriptName`  | `flash-<hostname>`              | Name of the flash script         |
+
+For a UFS recovery system alongside NVMe, an example UFS layout is:
+
+```nix
+hardware.qualcomm.iq-9075-evk.diskImage = {
+  enable = true;
+  espSizeMB = 2048;
+  swapSizeMB = 36864;
+};
+```
+
+This lays out EFI, `ufs-swap`, and UFS root (last, so it can grow normally).
+With swap enabled, `diskImage` is an Android **sparse** image for `qdl`,
+not a raw image to `dd`. QDL writes the swap header but skips the unused
+swap area. The NVMe config can reuse `/dev/disk/by-partlabel/efi` for the
+ESP and `/dev/disk/by-partlabel/ufs-swap` in `swapDevices`. Use labels only
+if they are unique on the machine; filesystem UUIDs work as well.
 
 Build and flash (using the bundled `iq-9075-evk` example):
 
