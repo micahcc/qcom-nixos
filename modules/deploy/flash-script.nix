@@ -1,11 +1,12 @@
-# Builds the flash script that uses qdl to flash NixOS + firmware to the IQ-9075 EVK.
-# The flash script runs on the x86_64 host, not on the aarch64 target.
+# Builds the IQ-9075 EVK deployment script. For UFS, it runs qdl on the
+# x86_64 host. For external storage, it runs nixos-install on the board.
 #
 # Enable with: hardware.qualcomm.iq-9075-evk.flashScript.enable = true;
 # Exposes:     config.system.build.flashScript
 { config, lib, pkgs, ... }:
 let
   cfg = config.hardware.qualcomm.iq-9075-evk.flashScript;
+  external = config.hardware.qualcomm.iq-9075-evk.externalStorage.enable or false;
   firmware = config.system.build.firmware;
 
   # Flash script runs on x86_64 host, not aarch64 target
@@ -284,7 +285,7 @@ let
 in
 {
   options.hardware.qualcomm.iq-9075-evk.flashScript = {
-    enable = lib.mkEnableOption "IQ-9075 EVK qdl flash script (system.build.flashScript)";
+    enable = lib.mkEnableOption "IQ-9075 EVK deployment script (system.build.flashScript)";
 
     scriptName = lib.mkOption {
       type = lib.types.str;
@@ -294,7 +295,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    assertions = [
+    assertions = lib.optionals (!external) [
       {
         assertion = config.hardware.qualcomm.iq-9075-evk.firmware.enable;
         message = "hardware.qualcomm.iq-9075-evk.flashScript requires firmware to be enabled.";
@@ -305,6 +306,10 @@ in
       }
     ];
 
-    system.build.flashScript = flashScript;
+    system.build.flashScript =
+      if external then
+        import ./install-external.nix { inherit config lib pkgs; inherit (cfg) scriptName; }
+      else
+        flashScript;
   };
 }

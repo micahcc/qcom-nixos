@@ -141,6 +141,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = !(config.hardware.qualcomm.iq-9075-evk.externalStorage.enable or false);
+        message = "The IQ-9075 EVK disk image targets UFS. Disable diskImage when using externalStorage.";
+      }
+    ];
     system.build.diskImage = rootfsImage;
   };
 }
